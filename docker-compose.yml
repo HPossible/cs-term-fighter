@@ -1,0 +1,79 @@
+services:
+  postgres:
+    image: postgres:15-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: root
+      POSTGRES_PASSWORD: password
+      POSTGRES_DB: cstermfighter
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U root -d cstermfighter"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    ports:
+      - "6379:6379"
+    volumes:
+      - redisdata:/data
+
+  backend:
+    build:
+      context: ./backend
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    environment:
+      PORT: "3001"
+      DATABASE_URL: postgres://root:password@postgres:5432/cstermfighter?sslmode=disable
+      REDIS_URL: redis://redis:6379
+      JWT_SECRET: change-me-in-production
+    ports:
+      - "3001:3001"
+
+  world-server:
+    build:
+      context: ./world-server
+    restart: unless-stopped
+    depends_on:
+      redis:
+        condition: service_healthy
+    environment:
+      PORT: "8080"
+      REDIS_ADDR: redis:6379
+      WORLD_ID: world-1
+      WORLD_WIDTH: "100"
+      WORLD_HEIGHT: "100"
+    ports:
+      - "8080:8080"
+
+  frontend:
+    build:
+      context: ./frontend
+    restart: unless-stopped
+    depends_on:
+      backend:
+        condition: service_started
+      world-server:
+        condition: service_started
+    ports:
+      - "5173:80"
+
+volumes:
+  pgdata:
+  redisdata:
