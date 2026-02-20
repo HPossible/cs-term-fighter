@@ -1,20 +1,16 @@
-FROM node:22-alpine AS build
+FROM golang:1.24-alpine AS builder
 WORKDIR /app
 
-COPY package*.json ./
-RUN npm ci
+COPY go.mod go.sum ./
+RUN go mod download
 
-COPY tsconfig.json ./
-COPY src ./src
-RUN npm run build
+COPY . .
+RUN CGO_ENABLED=0 GOOS=linux go build -o server .
 
-FROM node:22-alpine
+FROM alpine:3.20
+RUN apk --no-cache add ca-certificates tzdata
 WORKDIR /app
-
-COPY package*.json ./
-RUN npm ci --omit=dev
-
-COPY --from=build /app/dist ./dist
+COPY --from=builder /app/server .
 
 EXPOSE 3001
-CMD ["node", "dist/index.js"]
+CMD ["./server"]
