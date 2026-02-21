@@ -1,8 +1,15 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { PlayerInfoPanel } from '../components/world/PlayerInfoPanel'
 import { WorldCanvas } from '../components/world/WorldCanvas'
+import {
+  clampPosition,
+  generateTerrain,
+  getStepDurationMs,
+  isWalkable,
+  tileKey,
+} from '../lib/worldLogic'
 import '../styles/world.css'
-import type { GridPosition, TerrainTile, TileType, WorldConfig, WorldPlayer } from '../types/world'
+import type { GridPosition, TileType, WorldConfig, WorldPlayer } from '../types/world'
 
 const WORLD: WorldConfig = {
   width: 40,
@@ -11,7 +18,6 @@ const WORLD: WorldConfig = {
 }
 
 const LOCAL_PLAYER_ID = 'you'
-const STEP_DURATION_MS = 130
 const REPEAT_DELAY_MS = 80
 
 const MOVE_KEYS: Record<string, GridPosition> = {
@@ -52,63 +58,6 @@ const MOCK_REMOTE_PLAYERS: WorldPlayer[] = [
   },
 ]
 
-function clampPosition(next: GridPosition): GridPosition {
-  const x = Math.min(Math.max(next.x, 0), WORLD.width - 1)
-  const y = Math.min(Math.max(next.y, 0), WORLD.height - 1)
-  return { x, y }
-}
-
-function tileKey(position: GridPosition): string {
-  return `${position.x},${position.y}`
-}
-
-function generateTerrain(world: WorldConfig): TerrainTile[] {
-  const terrain: TerrainTile[] = []
-
-  for (let y = 0; y < world.height; y += 1) {
-    for (let x = 0; x < world.width; x += 1) {
-      let type: TileType = 'grass'
-
-      const onMainPath = y === 11 || y === 12 || x === 20 || x === 21 || y === 6 || y === 18
-      const onCreek = (x >= 28 && x <= 34 && y >= 4 && y <= 9) || (x >= 32 && x <= 35 && y >= 9 && y <= 16)
-      const onForestBlockA = x >= 2 && x <= 12 && y >= 2 && y <= 10
-      const onForestBlockB = x >= 25 && x <= 37 && y >= 15 && y <= 22
-      const onForestBlockC = x >= 2 && x <= 12 && y >= 14 && y <= 22
-      const onForestTrailA = onForestBlockA && (y === 6 || x === 6 || x === 9 || (x >= 4 && x <= 10 && y === 4))
-      const onForestTrailB = onForestBlockB && (y === 18 || x === 30 || x === 34 || (x >= 28 && x <= 35 && y === 20))
-      const onForestTrailC = onForestBlockC && (y === 17 || x === 6 || x === 10 || (x >= 4 && x <= 11 && y === 20))
-      const inForest = onForestBlockA || onForestBlockB || onForestBlockC
-      const onForestTrail = onForestTrailA || onForestTrailB || onForestTrailC
-
-      if (onMainPath) {
-        type = 'path'
-      } else if (onCreek) {
-        type = 'water'
-      } else if (onForestTrail) {
-        type = 'path'
-      } else if (inForest && (x + y) % 3 === 0) {
-        type = 'tree'
-      } else if (inForest && (x * 7 + y * 9) % 8 === 0) {
-        type = 'tall_grass'
-      } else if ((x * 7 + y * 11) % 13 === 0) {
-        type = 'tall_grass'
-      } else if ((x * 5 + y * 3) % 23 === 0) {
-        type = 'flower'
-      } else if ((x * 13 + y * 17) % 71 === 0) {
-        type = 'rock'
-      }
-
-      terrain.push({ x, y, type })
-    }
-  }
-
-  return terrain
-}
-
-function isWalkable(type: TileType): boolean {
-  return type !== 'tree' && type !== 'rock' && type !== 'water'
-}
-
 export function WorldPage() {
   const [selfPosition, setSelfPosition] = useState<GridPosition>({ x: 4, y: 11 })
   const [selfRenderPosition, setSelfRenderPosition] = useState<GridPosition>({ x: 4, y: 11 })
@@ -122,6 +71,7 @@ export function WorldPage() {
     startAt: number
     from: GridPosition
     to: GridPosition
+    durationMs: number
   } | null>(null)
   const animationFrameIdRef = useRef(0)
   const terrain = useMemo(() => generateTerrain(WORLD), [])
@@ -167,7 +117,7 @@ export function WorldPage() {
       const target = clampPosition({
         x: current.x + activeDirectionRef.current.x,
         y: current.y + activeDirectionRef.current.y,
-      })
+      }, WORLD)
       if (target.x === current.x && target.y === current.y) {
         return
       }
@@ -183,6 +133,7 @@ export function WorldPage() {
         startAt: timestamp,
         from: selfRenderPositionRef.current,
         to: target,
+        durationMs: getStepDurationMs(terrainType),
       }
       lastStepAtRef.current = timestamp
     }
@@ -191,7 +142,10 @@ export function WorldPage() {
       beginStepIfPossible(timestamp)
 
       if (animationRef.current) {
-        const progress = Math.min((timestamp - animationRef.current.startAt) / STEP_DURATION_MS, 1)
+        const progress = Math.min(
+          (timestamp - animationRef.current.startAt) / animationRef.current.durationMs,
+          1,
+        )
         const nextRenderPosition = {
           x: animationRef.current.from.x + (animationRef.current.to.x - animationRef.current.from.x) * progress,
           y: animationRef.current.from.y + (animationRef.current.to.y - animationRef.current.from.y) * progress,
@@ -266,8 +220,13 @@ export function WorldPage() {
   }, [selfPosition, selfRenderPosition])
 
   const selectedPlayer = selectedPlayerId
-    ? players.find((player) => player.id === selectedPlayerId) ?? null
+    ? players.find((player) => player.id === selectedPlayerId && !player.isSelf) ?? null
     : null
+  const selfPlayer = players.find((player) => player.isSelf)
+
+  if (!selfPlayer) {
+    return null
+  }
 
   return (
     <main className="world-layout">
@@ -283,10 +242,10 @@ export function WorldPage() {
           terrain={terrain}
           players={players}
           selectedPlayerId={selectedPlayerId}
-          onPlayerClick={(player) => setSelectedPlayerId(player?.id ?? null)}
+          onPlayerClick={(player) => setSelectedPlayerId(player && !player.isSelf ? player.id : null)}
         />
       </section>
-      <PlayerInfoPanel player={selectedPlayer} />
+      <PlayerInfoPanel selfPlayer={selfPlayer} inspectedPlayer={selectedPlayer} />
     </main>
   )
 }

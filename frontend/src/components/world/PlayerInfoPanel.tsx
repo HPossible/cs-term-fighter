@@ -1,38 +1,55 @@
 import type { WorldPlayer } from '../../types/world'
 
 type PlayerInfoPanelProps = {
-  player: WorldPlayer | null
+  selfPlayer: WorldPlayer
+  inspectedPlayer: WorldPlayer | null
 }
 
-export function PlayerInfoPanel({ player }: PlayerInfoPanelProps) {
-  if (!player) {
-    return (
-      <aside className="player-panel">
-        <h2>Player Info</h2>
-        <p className="player-panel-muted">Click a player on the map to inspect them.</p>
-      </aside>
-    )
-  }
-
+export function PlayerInfoPanel({ selfPlayer, inspectedPlayer }: PlayerInfoPanelProps) {
   return (
     <aside className="player-panel">
-      <h2>Player Info</h2>
+      <h2>Your Player</h2>
       <div className="player-chip">
-        <span className="player-dot" style={{ backgroundColor: player.color }} />
-        <strong>{player.username}</strong>
+        <span className="player-dot" style={{ backgroundColor: selfPlayer.color }} />
+        <strong>{selfPlayer.username}</strong>
       </div>
       <p>
-        <span className="player-panel-label">Player ID:</span> {player.id}
+        <span className="player-panel-label">Player ID:</span> {selfPlayer.id}
       </p>
       <p>
-        <span className="player-panel-label">ELO:</span> {player.elo}
+        <span className="player-panel-label">ELO:</span> {selfPlayer.elo}
       </p>
       <p>
-        <span className="player-panel-label">Position:</span> ({player.position.x}, {player.position.y})
+        <span className="player-panel-label">Position:</span> ({selfPlayer.position.x}, {selfPlayer.position.y})
       </p>
       <p>
-        <span className="player-panel-label">Avatar:</span> {player.avatarUrl ?? 'placeholder'}
+        <span className="player-panel-label">Avatar:</span> {selfPlayer.avatarUrl ?? 'placeholder'}
       </p>
+
+      <h2 className="player-section-title">Inspected Player</h2>
+      {inspectedPlayer ? (
+        <>
+          <div className="player-chip">
+            <span className="player-dot" style={{ backgroundColor: inspectedPlayer.color }} />
+            <strong>{inspectedPlayer.username}</strong>
+          </div>
+          <p>
+            <span className="player-panel-label">Player ID:</span> {inspectedPlayer.id}
+          </p>
+          <p>
+            <span className="player-panel-label">ELO:</span> {inspectedPlayer.elo}
+          </p>
+          <p>
+            <span className="player-panel-label">Position:</span> ({inspectedPlayer.position.x},{' '}
+            {inspectedPlayer.position.y})
+          </p>
+          <p>
+            <span className="player-panel-label">Avatar:</span> {inspectedPlayer.avatarUrl ?? 'placeholder'}
+          </p>
+        </>
+      ) : (
+        <p className="player-panel-muted">Click any other player on the map to inspect them.</p>
+      )}
     </aside>
   )
 }

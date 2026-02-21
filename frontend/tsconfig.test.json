@@ -1,0 +1,15 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
+    "strict": true,
+    "skipLibCheck": true,
+    "outDir": ".test-dist",
+    "rootDir": "src",
+    "types": ["node"],
+    "lib": ["ES2022"],
+    "esModuleInterop": true
+  },
+  "include": ["src/lib/worldLogic.ts", "src/lib/worldLogic.test.ts"]
+}
