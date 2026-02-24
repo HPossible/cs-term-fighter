@@ -1,0 +1,193 @@
+package gamemap
+
+import (
+	"math"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+func mustGridFromASCII(t *testing.T, rows []string) *Grid {
+	t.Helper()
+	g, err := FromASCII(rows, 1)
+	require.NoError(t, err)
+	return g
+}
+
+func TestNewGridValidationAndDefaults(t *testing.T) {
+	t.Parallel()
+
+	_, err := NewGrid(0, 2, 1, false)
+	require.Error(t, err)
+
+	_, err = NewGrid(2, 2, 0, false)
+	require.Error(t, err)
+
+	g, err := NewGrid(3, 2, 1, true)
+	require.NoError(t, err)
+	require.Len(t, g.Walkable, 6)
+	for i := range g.Walkable {
+		assert.True(t, g.Walkable[i])
+	}
+}
+
+func TestInputMaskDirVec_NormalizesAndCancels(t *testing.T) {
+	t.Parallel()
+
+	diag := (InUp | InRight).DirVec()
+	assert.InDelta(t, 1/math.Sqrt2, diag.X, 1e-9)
+	assert.InDelta(t, -1/math.Sqrt2, diag.Y, 1e-9)
+	assert.InDelta(t, 1.0, diag.Len(), 1e-9)
+
+	cancel := (InLeft | InRight | InUp | InDown).DirVec()
+	assert.Equal(t, Vec2{}, cancel)
+}
+
+func TestGridWalkabilityOpsAndWorldToTile(t *testing.T) {
+	t.Parallel()
+
+	g, err := NewGrid(2, 2, 32, false)
+	require.NoError(t, err)
+
+	assert.True(t, g.InBounds(TilePos{X: 1, Y: 1}))
+	assert.False(t, g.InBounds(TilePos{X: 2, Y: 1}))
+	assert.False(t, g.IsWalkable(TilePos{X: -1, Y: 0}))
+
+	g.SetWalkable(TilePos{X: 1, Y: 0}, true)
+	assert.True(t, g.IsWalkable(TilePos{X: 1, Y: 0}))
+
+	// Out-of-bounds writes should be ignored.
+	g.SetWalkable(TilePos{X: 10, Y: 10}, true)
+	assert.False(t, g.IsWalkable(TilePos{X: 0, Y: 0}))
+
+	g.Fill(true)
+	for _, w := range g.Walkable {
+		assert.True(t, w)
+	}
+
+	assert.Equal(t, TilePos{X: 1, Y: 0}, g.WorldToTile(Vec2{X: 63.9, Y: 0.1}))
+	assert.Equal(t, TilePos{X: -1, Y: -1}, g.WorldToTile(Vec2{X: -0.01, Y: -0.01}))
+}
+
+func TestCollidesCircle_BlockedTileAndOutOfBounds(t *testing.T) {
+	t.Parallel()
+
+	g := mustGridFromASCII(t, []string{
+		".....",
+		"..#..",
+		".....",
+	})
+
+	assert.False(t, g.CollidesCircle(Vec2{X: 0.5, Y: 0.5}, 0.2))
+	assert.True(t, g.CollidesCircle(Vec2{X: 2.5, Y: 1.5}, 0.2))
+	assert.True(t, g.CollidesCircle(Vec2{X: 0.1, Y: 0.5}, 0.2)) // overlaps x < 0
+}
+
+func TestMoveWithCollision_WallSlide(t *testing.T) {
+	t.Parallel()
+
+	g := mustGridFromASCII(t, []string{
+		".....",
+		".#...",
+		".#...",
+		".#...",
+		".....",
+	})
+
+	start := Vec2{X: 0.79, Y: 1.5}
+	newPos, hit := g.MoveWithCollision(start, Vec2{X: 0.5, Y: 0.5}, 0.2)
+
+	assert.True(t, hit)
+	assert.InDelta(t, start.X, newPos.X, 1e-9)
+	assert.Greater(t, newPos.Y, start.Y)
+}
+
+func TestMoveWithCollision_SubstepsPreventTunneling(t *testing.T) {
+	t.Parallel()
+
+	g := mustGridFromASCII(t, []string{
+		"..#..",
+	})
+
+	newPos, hit := g.MoveWithCollision(Vec2{X: 0.5, Y: 0.5}, Vec2{X: 3.0, Y: 0}, 0.2)
+
+	assert.True(t, hit)
+	assert.InDelta(t, 1.75, newPos.X, 1e-9)
+	assert.InDelta(t, 0.5, newPos.Y, 1e-9)
+}
+
+func TestStep_ReportsTileEntryAndHits(t *testing.T) {
+	t.Parallel()
+
+	openGrid := mustGridFromASCII(t, []string{"...."})
+	newPos, enteredNewTile, hit := openGrid.Step(
+		Vec2{X: 0.5, Y: 0.5},
+		InRight,
+		1.0,
+		0.7,
+		0.1,
+	)
+
+	assert.False(t, hit)
+	assert.True(t, enteredNewTile)
+	assert.Greater(t, newPos.X, 1.0)
+
+	wallGrid := mustGridFromASCII(t, []string{".#.."})
+	newPos, enteredNewTile, hit = wallGrid.Step(
+		Vec2{X: 0.5, Y: 0.5},
+		InRight,
+		1.0,
+		1.0,
+		0.2,
+	)
+
+	assert.True(t, hit)
+	assert.False(t, enteredNewTile)
+	assert.Less(t, newPos.X, 1.0)
+}
+
+func TestStep_MultiplePlayersUseSharedGridIndependently(t *testing.T) {
+	t.Parallel()
+
+	g := mustGridFromASCII(t, []string{
+		"......",
+		".####.",
+		"......",
+	})
+
+	aPos, aEntered, aHit := g.Step(Vec2{X: 0.5, Y: 0.5}, InRight, 1.0, 0.6, 0.1)
+	bPos, bEntered, bHit := g.Step(Vec2{X: 5.5, Y: 2.5}, InLeft, 1.0, 0.6, 0.1)
+
+	assert.False(t, aHit)
+	assert.False(t, bHit)
+	assert.True(t, aEntered)
+	assert.True(t, bEntered)
+	assert.Greater(t, aPos.X, 1.0)
+	assert.Less(t, bPos.X, 5.0)
+
+	// Shared terrain data should remain unchanged after independent player movement.
+	assert.False(t, g.IsWalkable(TilePos{X: 1, Y: 1}))
+	assert.False(t, g.IsWalkable(TilePos{X: 4, Y: 1}))
+}
+
+func TestFromASCII_ParseAndValidation(t *testing.T) {
+	t.Parallel()
+
+	g := mustGridFromASCII(t, []string{
+		".#.",
+		"..#",
+	})
+	assert.True(t, g.IsWalkable(TilePos{X: 0, Y: 0}))
+	assert.False(t, g.IsWalkable(TilePos{X: 1, Y: 0}))
+	assert.False(t, g.IsWalkable(TilePos{X: 2, Y: 1}))
+
+	_, err := FromASCII([]string{}, 1)
+	require.Error(t, err)
+
+	_, err = FromASCII([]string{"..", "..."}, 1)
+	require.Error(t, err)
+
+	_, err = FromASCII([]string{".X"}, 1)
+	require.Error(t, err)
+}

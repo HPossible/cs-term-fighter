@@ -1,0 +1,18 @@
+// Plan
+// 1. Define authoritative state
+// 2. Create a deterministic Tick loop
+// 3. Validate every client command
+// 4. Replicate states back to client
+// 5. Handle latency
+// 6. Concurrency
+
+/map/
+  backend.go           // Backend struct: owns World + tick + public methods
+  grid.go              // mesh grid (walkability + conversions)
+  nav_astar.go         // pathfinding (pure)
+  world.go             // players + movement sim + authoritative rules
+  protocol.go          // shared request/response structs (optional)
+
+
+Map Example:
+https://www.notebookcheck.net/fileadmin/Notebooks/News/_nc5/Steam-This-Pokmon-inspired-RPG-is-less-than-1-on-the-platform.jpg
