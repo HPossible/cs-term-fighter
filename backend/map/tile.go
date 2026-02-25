@@ -4,7 +4,6 @@ package gamemap
 import (
 	"errors"
 	"fmt"
-	"math/rand"
 )
 
 //////////////////////
@@ -13,6 +12,7 @@ import (
 
 type TileKind uint8
 
+// Individual Tile Types
 const (
 	TileWall TileKind = iota // blocked
 	TilePath                 // walkable
@@ -22,29 +22,26 @@ const (
 	TileDoor                 // walkable + warp trigger
 )
 
+// Individual monster's information, attributes include 1. species 2. level range 3. probability of appearing out of all possible monsters
 type EncounterSlot struct {
 	Species          string
 	MinLevel, MaxLevel int
-	Weight           int // relative weight inside table
+	Weight           int
 }
 
+// Each tile type's chances of invoking a monster, with its unique monster generation probability distribution
 type EncounterTable struct {
 	ChancePerStep float64       // e.g. 0.15 => 15% chance each step in grass
 	Slots         []EncounterSlot
 }
 
-type Warp struct {
-	From      TilePos
-	TargetMap string
-	To        TilePos
-}
 
+// PlayerSpawn refers to the default player spawn location when entering a map or respawning into a map
 type MapDef struct {
 	Name        string
 	Grid        *Grid
-	Tiles       []TileKind // len = W*H, same indexing as Walkable (row-major)
+	Tiles       []TileKind
 	PlayerSpawn TilePos
-	Warps       []Warp
 
 	// simplest approach: encounters keyed by tile type (usually just TileGrass)
 	Encounters map[TileKind]EncounterTable
@@ -58,61 +55,15 @@ func (m *MapDef) TileAt(t TilePos) (TileKind, bool) {
 	return m.Tiles[m.idx(t.X, t.Y)], true
 }
 
-/////////////////////////////
-// Encounters (server-side) //
-/////////////////////////////
 
-// Call this after a successful step onto `at`.
-// If ok=true, you should transition player into battle state and send an encounter event to client.
-func (m *MapDef) MaybeEncounterOnStep(rng *rand.Rand, at TilePos) (species string, level int, ok bool) {
-	kind, in := m.TileAt(at)
-	if !in {
-		return "", 0, false
-	}
 
-	table, exists := m.Encounters[kind]
-	if !exists || table.ChancePerStep <= 0 || len(table.Slots) == 0 {
-		return "", 0, false
-	}
 
-	if rng.Float64() > table.ChancePerStep {
-		return "", 0, false
-	}
 
-	// weighted pick
-	total := 0
-	for _, s := range table.Slots {
-		if s.Weight > 0 {
-			total += s.Weight
-		}
-	}
-	if total <= 0 {
-		return "", 0, false
-	}
 
-	r := rng.Intn(total)
-	var picked EncounterSlot
-	for _, s := range table.Slots {
-		if s.Weight <= 0 {
-			continue
-		}
-		r -= s.Weight
-		if r < 0 {
-			picked = s
-			break
-		}
-	}
 
-	// level roll
-	if picked.MaxLevel < picked.MinLevel {
-		picked.MaxLevel = picked.MinLevel
-	}
-	lv := picked.MinLevel
-	if picked.MaxLevel > picked.MinLevel {
-		lv = picked.MinLevel + rng.Intn(picked.MaxLevel-picked.MinLevel+1)
-	}
-	return picked.Species, lv, true
-}
+
+
+
 
 ////////////////////////////////////
 // Map Builder from ASCII + Legend //
@@ -124,7 +75,6 @@ func (m *MapDef) MaybeEncounterOnStep(rng *rand.Rand, at TilePos) (species strin
 //  G = tall grass (walkable + encounters)
 //  ~ = water (blocked)
 //  H = house floor (walkable)
-//  D = door (walkable + warp trigger)
 //  S = spawn (walkable, treated as path)
 //
 // NOTE: You can add more symbols later (ledges, bridges, caves, etc.).
@@ -189,26 +139,24 @@ func BuildPokemonMapFromASCII(name string, rows []string, tileSize float64) (*Ma
 		}
 	}
 
-	// Example: define warps for doors (you’ll usually wire these per-map).
-	// Here we just leave placeholders; you can replace TargetMap/To in your game config.
-	warps := make([]Warp, 0, len(doors))
-	for _, d := range doors {
-		warps = append(warps, Warp{
-			From:      d,
-			TargetMap: "interior_placeholder",
-			To:        TilePos{X: 2, Y: 2},
-		})
-	}
 
 	return &MapDef{
 		Name:        name,
 		Grid:        g,
 		Tiles:       tiles,
 		PlayerSpawn: spawn,
-		Warps:       warps,
 		Encounters:  map[TileKind]EncounterTable{},
 	}, nil
 }
+
+
+
+
+
+
+
+
+
 
 //////////////////////////////
 // Example: “Route 1” map    //
@@ -229,11 +177,11 @@ func NewRoute1(tileSize float64) (*MapDef, error) {
 		"#..............GGGGGG..........#",
 		"#..............GGGGGG..........#",
 		"#..................#############",
-		"#..................#HHHHHHHHHH#",
-		"#..................#HHHHHHHHHH#",
-		"#..................#HHHHHHDHHH#",
-		"#..................#HHHHHHHHHH#",
-		"####################HHHHHHHHHH#",
+		"#..................#HHHHHHHHHHH#",
+		"#..................#HHHHHHHHHHH#",
+		"#..................#HHHHHHHHHHH#",
+		"#..................#HHHHHHHHHHH#",
+		"####################HHHHHHHHHHH#",
 		"#..............................#",
 		"#........GGGGG........GGGGG....#",
 		"#........GGGGG........GGGGG....#",
@@ -255,45 +203,11 @@ func NewRoute1(tileSize float64) (*MapDef, error) {
 		},
 	}
 
-	// If you want: wire the first door warp to an actual interior map
-	// (Example: warp into "house_1" at (2,2))
-	for i := range m.Warps {
-		m.Warps[i].TargetMap = "house_1"
-		m.Warps[i].To = TilePos{X: 2, Y: 2}
-	}
-
 	return m, nil
 }
 
-//////////////////////////////
-// Example: House interior    //
-//////////////////////////////
 
-func NewHouse1(tileSize float64) (*MapDef, error) {
-	rows := []string{
-		"##########",
-		"#HHHHHHHH#",
-		"#HHHHHHHH#",
-		"#HHHHDHHH#",
-		"#HHHHHHHH#",
-		"##########",
-	}
 
-	m, err := BuildPokemonMapFromASCII("house_1", rows, tileSize)
-	if err != nil {
-		return nil, err
-	}
 
-	// Inside house: no encounters
-	m.Encounters = map[TileKind]EncounterTable{}
 
-	// Door goes back to route_1 (you can set exact coordinates to align with route door)
-	for i := range m.Warps {
-		m.Warps[i].TargetMap = "route_1"
-		m.Warps[i].To = TilePos{X: 24, Y: 9} // example: position near the route's door
-	}
 
-	// spawn can be near the entry
-	m.PlayerSpawn = TilePos{X: 4, Y: 3}
-	return m, nil
-}

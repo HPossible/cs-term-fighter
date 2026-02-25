@@ -17,5 +17,5 @@ jobs:
           go-version-file: backend/go.mod
           cache: true
       - run: go mod download
-      - name: Run backend map tests
-        run: go test ./map -count=1
+      - name: Run backend/map package tests
+        run: go test ./map/... -count=1

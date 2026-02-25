@@ -8,10 +8,18 @@
 
 /map/
   backend.go           // Backend struct: owns World + tick + public methods
-  grid.go              // mesh grid (walkability + conversions)
-  nav_astar.go         // pathfinding (pure)
+  grid.go              // grid (walkability)
+  tile.go              // mesh layer on top of the grid
   world.go             // players + movement sim + authoritative rules
-  protocol.go          // shared request/response structs (optional)
+
+
+Testing strategies:
+  1. Correctness: movement/collision/encounters behave as intended
+  2. Determinism: authoritative server tick is reproducible
+  3. Safety: invalid input doesn’t corrupt state
+  4. Isolation: modules behave correctly independently
+  5. Concurrency safety: no race conditions / lock issues in world
+
 
 
 Map Example:

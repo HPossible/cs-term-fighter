@@ -15,6 +15,7 @@ func mustGridFromASCII(t *testing.T, rows []string) *Grid {
 	return g
 }
 
+// Purpose: Validate grid constructor input checks and default walkability initialization.
 func TestNewGridValidationAndDefaults(t *testing.T) {
 	t.Parallel()
 
@@ -32,6 +33,7 @@ func TestNewGridValidationAndDefaults(t *testing.T) {
 	}
 }
 
+// Purpose: Ensure movement intent normalization keeps diagonal speed constant and opposite inputs cancel out.
 func TestInputMaskDirVec_NormalizesAndCancels(t *testing.T) {
 	t.Parallel()
 
@@ -44,6 +46,7 @@ func TestInputMaskDirVec_NormalizesAndCancels(t *testing.T) {
 	assert.Equal(t, Vec2{}, cancel)
 }
 
+// Purpose: Cover basic walkability APIs plus world-to-tile conversion edge behavior.
 func TestGridWalkabilityOpsAndWorldToTile(t *testing.T) {
 	t.Parallel()
 
@@ -70,6 +73,30 @@ func TestGridWalkabilityOpsAndWorldToTile(t *testing.T) {
 	assert.Equal(t, TilePos{X: -1, Y: -1}, g.WorldToTile(Vec2{X: -0.01, Y: -0.01}))
 }
 
+// Purpose: Verify nearest-walkable lookup returns the closest tile and respects search radius limits.
+func TestNearestWalkable_FindsClosestAndRespectsRadius(t *testing.T) {
+	t.Parallel()
+
+	g := mustGridFromASCII(t, []string{
+		"#####",
+		"##.##",
+		"#####",
+	})
+
+	start := TilePos{X: 1, Y: 1} // blocked
+	_, ok := g.NearestWalkable(start, 0)
+	assert.False(t, ok)
+
+	tile, ok := g.NearestWalkable(start, 1)
+	require.True(t, ok)
+	assert.Equal(t, TilePos{X: 2, Y: 1}, tile)
+
+	same, ok := g.NearestWalkable(TilePos{X: 2, Y: 1}, 0)
+	require.True(t, ok)
+	assert.Equal(t, TilePos{X: 2, Y: 1}, same)
+}
+
+// Purpose: Confirm circle collision detects blocked tiles and treats map edges as solid.
 func TestCollidesCircle_BlockedTileAndOutOfBounds(t *testing.T) {
 	t.Parallel()
 
@@ -84,6 +111,19 @@ func TestCollidesCircle_BlockedTileAndOutOfBounds(t *testing.T) {
 	assert.True(t, g.CollidesCircle(Vec2{X: 0.1, Y: 0.5}, 0.2)) // overlaps x < 0
 }
 
+// Purpose: Pin inclusive collision semantics when a circle exactly touches a blocked tile boundary.
+func TestCollidesCircle_TangentContactCountsAsCollision(t *testing.T) {
+	t.Parallel()
+
+	g := mustGridFromASCII(t, []string{
+		"..",
+		".#",
+		"..",
+	})
+	assert.True(t, g.CollidesCircle(Vec2{X: 0.5, Y: 1.5}, 0.5))
+}
+
+// Purpose: Verify X-then-Y resolution produces wall sliding instead of hard stopping on diagonals.
 func TestMoveWithCollision_WallSlide(t *testing.T) {
 	t.Parallel()
 
@@ -103,6 +143,7 @@ func TestMoveWithCollision_WallSlide(t *testing.T) {
 	assert.Greater(t, newPos.Y, start.Y)
 }
 
+// Purpose: Ensure movement substepping prevents tunneling through a blocked tile on large deltas.
 func TestMoveWithCollision_SubstepsPreventTunneling(t *testing.T) {
 	t.Parallel()
 
@@ -117,6 +158,7 @@ func TestMoveWithCollision_SubstepsPreventTunneling(t *testing.T) {
 	assert.InDelta(t, 0.5, newPos.Y, 1e-9)
 }
 
+// Purpose: Validate `Step` returns terrain-hit and tile-entry signals for both free and blocked movement.
 func TestStep_ReportsTileEntryAndHits(t *testing.T) {
 	t.Parallel()
 
@@ -147,6 +189,20 @@ func TestStep_ReportsTileEntryAndHits(t *testing.T) {
 	assert.Less(t, newPos.X, 1.0)
 }
 
+// Purpose: Ensure no input produces a stable position with no collision or tile-crossing side effects.
+func TestStep_NoInput_NoMovement(t *testing.T) {
+	t.Parallel()
+
+	g := mustGridFromASCII(t, []string{"...."})
+	start := Vec2{X: 1.25, Y: 0.5}
+
+	newPos, enteredNewTile, hit := g.Step(start, 0, 5.0, 1.0, 0.1)
+	assert.Equal(t, start, newPos)
+	assert.False(t, enteredNewTile)
+	assert.False(t, hit)
+}
+
+// Purpose: Show multiple players can be simulated against the same static grid without mutating terrain data.
 func TestStep_MultiplePlayersUseSharedGridIndependently(t *testing.T) {
 	t.Parallel()
 
@@ -171,6 +227,7 @@ func TestStep_MultiplePlayersUseSharedGridIndependently(t *testing.T) {
 	assert.False(t, g.IsWalkable(TilePos{X: 4, Y: 1}))
 }
 
+// Purpose: Verify ASCII debug builder parses walkability and rejects malformed input.
 func TestFromASCII_ParseAndValidation(t *testing.T) {
 	t.Parallel()
 
