@@ -7,15 +7,12 @@ on:
 jobs:
   backend_map_tests:
     runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: backend
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
-          go-version-file: backend/go.mod
+          go-version-file: go.mod
           cache: true
       - run: go mod download
       - name: Run backend/map package tests
-        run: go test ./map/... -count=1
+        run: go test ./backend/map/... -count=1
