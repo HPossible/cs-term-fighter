@@ -19,6 +19,60 @@ import (
 	"github.com/redis/go-redis/v9"
 )
 
+type Pos struct {
+	X int `json:"x"`
+	Y int `json:"y"`
+}
+
+type ClientMsg struct {
+	Type   string `json:"type"`
+	UserID string `json:"userId,omitempty"`
+	X      int    `json:"x,omitempty"`
+	Y      int    `json:"y,omitempty"`
+}
+
+type ServerMsg struct {
+	Type   string `json:"type"`
+	Error  string `json:"error,omitempty"`
+	World  string `json:"worldId,omitempty"`
+	UserID string `json:"userId,omitempty"`
+	Pos    *Pos   `json:"pos,omitempty"`
+}
+
+const presenceTTL = 90 * time.Second
+
+func worldPlayersKey(worldID string) string { return fmt.Sprintf("world:%s:players", worldID) }
+func worldPosKey(worldID string) string     { return fmt.Sprintf("world:%s:pos", worldID) }
+func presenceKey(userID string) string      { return fmt.Sprintf("presence:user:%s", userID) }
+
+func chooseSpawn(cfg config) Pos {
+	return Pos{X: rand.Intn(cfg.width), Y: rand.Intn(cfg.height)}
+}
+
+func setPresence(ctx context.Context, rdb *redis.Client, cfg config, userID string, p Pos, status string) error {
+	key := presenceKey(userID)
+
+	fields := map[string]any{
+		"status":         status,        // e.g. IN_WORLD
+		"currentWorldId": cfg.worldID,    // runtime state
+		"x":              p.X,
+		"y":              p.Y,
+		"playerId":       userID,         // if you later split IDs, change this
+		"lastSeenAt":     time.Now().UTC().Format(time.RFC3339),
+	}
+
+	if err := rdb.HSet(ctx, key, fields).Err(); err != nil {
+		return err
+	}
+	return rdb.Expire(ctx, key, presenceTTL).Err()
+}
+
+func removeFromWorld(ctx context.Context, rdb *redis.Client, cfg config, userID string) {
+	_ = rdb.SRem(ctx, worldPlayersKey(cfg.worldID), userID).Err()
+	_ = rdb.HDel(ctx, worldPosKey(cfg.worldID), userID).Err()
+	_ = rdb.Del(ctx, presenceKey(userID)).Err()
+}
+
 type config struct {
 	port      int
 	redisAddr string
@@ -337,6 +391,7 @@ func main() {
 	_ = godotenv.Load()
 	cfg := loadConfig()
 	ctx := context.Background()
+	rand.Seed(time.Now().UnixNano())
 
 	rdb := redis.NewClient(&redis.Options{Addr: cfg.redisAddr})
 	if err := rdb.Ping(ctx).Err(); err != nil {
