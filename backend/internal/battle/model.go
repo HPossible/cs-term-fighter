@@ -1,0 +1,109 @@
+package battle
+
+import (
+	"fmt"
+	"time"
+)
+
+type BattleStatus string
+
+const (
+	BattleStatusOngoing   BattleStatus = "ONGOING"
+	BattleStatusCompleted BattleStatus = "COMPLETED"
+)
+
+type BattleMove struct {
+	MoveID    string `json:"moveId"`
+	Name      string `json:"name"`
+	Power     int    `json:"power"`
+	Accuracy  int    `json:"accuracy"`
+	Remaining int    `json:"remaining"`
+}
+
+type BattleTermState struct {
+	OwnedTermID string       `json:"ownedTermId"`
+	Name        string       `json:"name"`
+	Level       int          `json:"level"`
+	HP          int          `json:"hp"`
+	MaxHP       int          `json:"maxHp"`
+	Power       int          `json:"power"`
+	Fainted     bool         `json:"fainted"`
+	Moves       []BattleMove `json:"moves"`
+}
+
+type BattleSideState struct {
+	PlayerID        string            `json:"playerId"`
+	Username        string            `json:"username"`
+	StartingElo     int               `json:"startingElo"`
+	CurrentElo      int               `json:"currentElo"`
+	Terms           []BattleTermState `json:"terms"`
+	ActiveTermIndex int               `json:"activeTermIndex"`
+}
+
+type BattleEvent struct {
+	Type          string `json:"type"`
+	Message       string `json:"message"`
+	ActorPlayerID string `json:"actorPlayerId,omitempty"`
+	Turn          int    `json:"turn"`
+	OccurredAt    string `json:"occurredAt"`
+}
+
+type BattleState struct {
+	BattleID         string          `json:"battleId"`
+	Status           BattleStatus    `json:"status"`
+	Turn             int             `json:"turn"`
+	TurnPlayerID     string          `json:"turnPlayerId"`
+	PlayerA          BattleSideState `json:"playerA"`
+	PlayerB          BattleSideState `json:"playerB"`
+	PendingSwitchFor *string         `json:"pendingSwitchFor,omitempty"`
+	WinnerPlayerID   *string         `json:"winnerPlayerId,omitempty"`
+	Events           []BattleEvent   `json:"events"`
+	CreatedAt        string          `json:"createdAt"`
+	UpdatedAt        string          `json:"updatedAt"`
+	Version          int64           `json:"version"`
+}
+
+func (b *BattleState) SideForPlayer(playerID string) (*BattleSideState, *BattleSideState, error) {
+	if b.PlayerA.PlayerID == playerID {
+		return &b.PlayerA, &b.PlayerB, nil
+	}
+	if b.PlayerB.PlayerID == playerID {
+		return &b.PlayerB, &b.PlayerA, nil
+	}
+	return nil, nil, fmt.Errorf("player is not in this battle")
+}
+
+func (b *BattleState) AppendEvent(eventType, actor, message string) {
+	b.Events = append(b.Events, BattleEvent{
+		Type:          eventType,
+		Message:       message,
+		ActorPlayerID: actor,
+		Turn:          b.Turn,
+		OccurredAt:    time.Now().UTC().Format(time.RFC3339),
+	})
+}
+
+func (side *BattleSideState) ActiveTerm() *BattleTermState {
+	if side.ActiveTermIndex < 0 || side.ActiveTermIndex >= len(side.Terms) {
+		return nil
+	}
+	return &side.Terms[side.ActiveTermIndex]
+}
+
+func (side *BattleSideState) HasAvailableTerms() bool {
+	for i := range side.Terms {
+		if !side.Terms[i].Fainted && side.Terms[i].HP > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+func (side *BattleSideState) FirstAvailableTermIndex() int {
+	for i := range side.Terms {
+		if !side.Terms[i].Fainted && side.Terms[i].HP > 0 {
+			return i
+		}
+	}
+	return -1
+}

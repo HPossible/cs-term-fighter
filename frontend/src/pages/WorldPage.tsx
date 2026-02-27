@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { useNavigate, useSearchParams } from 'react-router-dom'
 import { PlayerInfoPanel } from '../components/world/PlayerInfoPanel'
 import { WorldCanvas } from '../components/world/WorldCanvas'
+import { createDevBattle } from '../lib/battleApi'
 import {
   clampPosition,
   generateTerrain,
@@ -17,8 +19,36 @@ const WORLD: WorldConfig = {
   tileSize: 28,
 }
 
-const LOCAL_PLAYER_ID = 'you'
 const REPEAT_DELAY_MS = 80
+const BATTLE_PROXIMITY_TILES = 2
+
+type DevParticipant = {
+  id: string
+  username: string
+  elo: number
+  avatarUrl: string
+  color: string
+  spawn: GridPosition
+}
+
+const DEV_PARTICIPANTS: DevParticipant[] = [
+  {
+    id: '11111111-1111-1111-1111-111111111111',
+    username: 'kelvin_dev',
+    elo: 1200,
+    avatarUrl: '/avatars/kelvin.png',
+    color: '#22d3ee',
+    spawn: { x: 4, y: 11 },
+  },
+  {
+    id: '22222222-2222-2222-2222-222222222222',
+    username: 'andy_dev',
+    elo: 1200,
+    avatarUrl: '/avatars/andy.png',
+    color: '#fb7185',
+    spawn: { x: 20, y: 10 },
+  },
+]
 
 const MOVE_KEYS: Record<string, GridPosition> = {
   ArrowUp: { x: 0, y: -1 },
@@ -31,39 +61,29 @@ const MOVE_KEYS: Record<string, GridPosition> = {
   d: { x: 1, y: 0 },
 }
 
-const MOCK_REMOTE_PLAYERS: WorldPlayer[] = [
-  {
-    id: 'alpha',
-    username: 'Kelvin',
-    elo: 1210,
-    avatarUrl: '/avatars/kelvin.png',
-    color: '#22d3ee',
-    position: { x: 8, y: 16 },
-  },
-  {
-    id: 'beta',
-    username: 'Teodors',
-    elo: 1375,
-    avatarUrl: '/avatars/teodors.png',
-    color: '#fb7185',
-    position: { x: 18, y: 7 },
-  },
-  {
-    id: 'gamma',
-    username: 'Fuyi',
-    elo: 1425,
-    avatarUrl: '/avatars/fuyi.png',
-    color: '#a3e635',
-    position: { x: 30, y: 14 },
-  },
-]
-
 export function WorldPage() {
-  const [selfPosition, setSelfPosition] = useState<GridPosition>({ x: 4, y: 11 })
-  const [selfRenderPosition, setSelfRenderPosition] = useState<GridPosition>({ x: 4, y: 11 })
+  const [searchParams] = useSearchParams()
+  const navigate = useNavigate()
+
+  const requestedUserID = searchParams.get('userId') ?? ''
+  const selfProfile = useMemo(
+    () => DEV_PARTICIPANTS.find((participant) => participant.id === requestedUserID) ?? DEV_PARTICIPANTS[0],
+    [requestedUserID],
+  )
+
+  const remoteProfiles = useMemo(
+    () => DEV_PARTICIPANTS.filter((participant) => participant.id !== selfProfile.id),
+    [selfProfile.id],
+  )
+
+  const [selfPosition, setSelfPosition] = useState<GridPosition>(selfProfile.spawn)
+  const [selfRenderPosition, setSelfRenderPosition] = useState<GridPosition>(selfProfile.spawn)
   const [selectedPlayerId, setSelectedPlayerId] = useState<string | null>(null)
-  const selfPositionRef = useRef<GridPosition>({ x: 4, y: 11 })
-  const selfRenderPositionRef = useRef<GridPosition>({ x: 4, y: 11 })
+  const [isCreatingBattle, setIsCreatingBattle] = useState(false)
+  const [battleError, setBattleError] = useState<string | null>(null)
+
+  const selfPositionRef = useRef<GridPosition>(selfProfile.spawn)
+  const selfRenderPositionRef = useRef<GridPosition>(selfProfile.spawn)
   const activeKeysRef = useRef<Set<string>>(new Set())
   const activeDirectionRef = useRef<GridPosition | null>(null)
   const lastStepAtRef = useRef(0)
@@ -74,6 +94,7 @@ export function WorldPage() {
     durationMs: number
   } | null>(null)
   const animationFrameIdRef = useRef(0)
+
   const terrain = useMemo(() => generateTerrain(WORLD), [])
   const terrainByTile = useMemo(() => {
     const map = new Map<string, TileType>()
@@ -82,9 +103,31 @@ export function WorldPage() {
     }
     return map
   }, [terrain])
+
+  const remotePlayers = useMemo<WorldPlayer[]>(() => {
+    return remoteProfiles.map((profile) => ({
+      id: profile.id,
+      username: profile.username,
+      elo: profile.elo,
+      avatarUrl: profile.avatarUrl,
+      color: profile.color,
+      position: profile.spawn,
+    }))
+  }, [remoteProfiles])
+
   const occupiedTiles = useMemo(() => {
-    return new Set(MOCK_REMOTE_PLAYERS.map((player) => tileKey(player.position)))
-  }, [])
+    return new Set(remotePlayers.map((player) => tileKey(player.position)))
+  }, [remotePlayers])
+
+  useEffect(() => {
+    setSelfPosition(selfProfile.spawn)
+    setSelfRenderPosition(selfProfile.spawn)
+    selfPositionRef.current = selfProfile.spawn
+    selfRenderPositionRef.current = selfProfile.spawn
+    setSelectedPlayerId(null)
+    setBattleError(null)
+    setIsCreatingBattle(false)
+  }, [selfProfile])
 
   useEffect(() => {
     selfPositionRef.current = selfPosition
@@ -206,23 +249,59 @@ export function WorldPage() {
   const players = useMemo<WorldPlayer[]>(() => {
     return [
       {
-        id: LOCAL_PLAYER_ID,
-        username: 'You',
-        elo: 1200,
-        avatarUrl: '/avatars/you.png',
-        color: '#60a5fa',
+        id: selfProfile.id,
+        username: selfProfile.username,
+        elo: selfProfile.elo,
+        avatarUrl: selfProfile.avatarUrl,
+        color: selfProfile.color,
         position: selfPosition,
         renderPosition: selfRenderPosition,
         isSelf: true,
       },
-      ...MOCK_REMOTE_PLAYERS,
+      ...remotePlayers,
     ]
-  }, [selfPosition, selfRenderPosition])
+  }, [selfPosition, selfRenderPosition, selfProfile, remotePlayers])
 
   const selectedPlayer = selectedPlayerId
     ? players.find((player) => player.id === selectedPlayerId && !player.isSelf) ?? null
     : null
-  const selfPlayer = players.find((player) => player.isSelf)
+  const selfPlayer = players.find((player) => player.isSelf) ?? null
+
+  const nearbyPlayer = useMemo(() => {
+    let nearest: { player: WorldPlayer; distance: number } | null = null
+    for (const player of players) {
+      if (player.isSelf) {
+        continue
+      }
+      const distance = Math.hypot(selfPosition.x - player.position.x, selfPosition.y - player.position.y)
+      if (distance > BATTLE_PROXIMITY_TILES) {
+        continue
+      }
+      if (!nearest || distance < nearest.distance) {
+        nearest = { player, distance }
+      }
+    }
+    return nearest?.player ?? null
+  }, [players, selfPosition.x, selfPosition.y])
+
+  const handleInviteToBattle = () => {
+    if (!nearbyPlayer || isCreatingBattle) {
+      return
+    }
+    setIsCreatingBattle(true)
+    setBattleError(null)
+
+    createDevBattle(selfProfile.id, nearbyPlayer.id)
+      .then((result) => {
+        navigate(`/battle/${result.battleId}?userId=${encodeURIComponent(selfProfile.id)}`)
+      })
+      .catch((error) => {
+        setBattleError(error instanceof Error ? error.message : 'Failed to initialize battle')
+      })
+      .finally(() => {
+        setIsCreatingBattle(false)
+      })
+  }
 
   if (!selfPlayer) {
     return null
@@ -234,8 +313,19 @@ export function WorldPage() {
         <header className="world-header">
           <h1>CS Term Fighter World</h1>
           <p>
-            Local mode. Move with WASD or arrows. Position: ({selfPosition.x}, {selfPosition.y})
+            Invite-based proximity mode. Move with WASD/arrows. Position: ({selfPosition.x}, {selfPosition.y})
           </p>
+          <p>
+            Current player: <code>{selfProfile.id}</code>
+          </p>
+          {nearbyPlayer ? (
+            <p>
+              Nearby opponent detected: <strong>{nearbyPlayer.username}</strong> ({nearbyPlayer.id})
+            </p>
+          ) : (
+            <p>No opponent in battle range (within {BATTLE_PROXIMITY_TILES} tiles).</p>
+          )}
+          {battleError ? <p className="player-panel-muted">Battle init error: {battleError}</p> : null}
         </header>
         <WorldCanvas
           world={WORLD}
@@ -245,7 +335,13 @@ export function WorldPage() {
           onPlayerClick={(player) => setSelectedPlayerId(player && !player.isSelf ? player.id : null)}
         />
       </section>
-      <PlayerInfoPanel selfPlayer={selfPlayer} inspectedPlayer={selectedPlayer} />
+      <PlayerInfoPanel
+        selfPlayer={selfPlayer}
+        inspectedPlayer={selectedPlayer}
+        proximityTarget={nearbyPlayer}
+        isCreatingBattle={isCreatingBattle}
+        onInviteToBattle={handleInviteToBattle}
+      />
     </main>
   )
 }

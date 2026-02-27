@@ -1,7 +1,17 @@
+import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom'
+import { BattleScenePage } from './pages/BattleScenePage'
 import { WorldPage } from './pages/WorldPage'
 
 function App() {
-  return <WorldPage />
+  return (
+    <BrowserRouter>
+      <Routes>
+        <Route path="/world" element={<WorldPage />} />
+        <Route path="/battle/:battleId" element={<BattleScenePage />} />
+        <Route path="*" element={<Navigate to="/world" replace />} />
+      </Routes>
+    </BrowserRouter>
+  )
 }
 
 export default App

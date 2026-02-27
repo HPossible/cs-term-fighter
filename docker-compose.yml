@@ -45,6 +45,8 @@ services:
       DATABASE_URL: postgres://root:password@postgres:5432/cstermfighter?sslmode=disable
       REDIS_URL: redis://redis:6379
       JWT_SECRET: change-me-in-production
+      BATTLE_DEV_MODE: "true"
+      ELO_K_FACTOR: "32"
     ports:
       - "3001:3001"
 

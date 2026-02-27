@@ -1,34 +1,78 @@
 package main
 
 import (
-	"encoding/json"
+	"context"
+	"fmt"
 	"log"
 	"net/http"
-	"os"
+	"time"
+
+	"cs-term-fighter/backend/internal/battle"
+	"cs-term-fighter/backend/internal/config"
+	apihttp "cs-term-fighter/backend/internal/http"
+	"cs-term-fighter/backend/internal/http/handlers"
+	"cs-term-fighter/backend/internal/realtime"
+	pgstore "cs-term-fighter/backend/internal/store/postgres"
+	redisstore "cs-term-fighter/backend/internal/store/redis"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/redis/go-redis/v9"
+)
+
+const (
+	battleStateTTL    = 24 * time.Hour
+	battlePresenceTTL = 6 * time.Hour
 )
 
 func main() {
-	mux := http.NewServeMux()
-
-	mux.HandleFunc("GET /", handleRoot)
-
-	port := os.Getenv("PORT")
-
-	log.Printf("Server starting on port %s", port)
-	if err := http.ListenAndServe(":"+port, mux); err != nil {
+	cfg, err := config.Load()
+	if err != nil {
 		log.Fatal(err)
 	}
-}
 
-func handleRoot(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, map[string]string{
-		"status":  "ok",
-		"message": "cstermfighter API",
+	ctx := context.Background()
+	db, err := pgxpool.New(ctx, cfg.DatabaseURL)
+	if err != nil {
+		log.Fatalf("failed to connect to postgres: %v", err)
+	}
+	defer db.Close()
+	if err := db.Ping(ctx); err != nil {
+		log.Fatalf("postgres ping failed: %v", err)
+	}
+
+	redisOpts, err := redis.ParseURL(cfg.RedisURL)
+	if err != nil {
+		log.Fatalf("invalid REDIS_URL: %v", err)
+	}
+	redisClient := redis.NewClient(redisOpts)
+	defer redisClient.Close()
+	if err := redisClient.Ping(ctx).Err(); err != nil {
+		log.Fatalf("redis ping failed: %v", err)
+	}
+
+	battleRedisRepo := redisstore.NewBattleRepo(redisClient, battleStateTTL)
+	presenceRepo := redisstore.NewPresenceRepo(redisClient, battlePresenceTTL)
+	userRepo := pgstore.NewUserRepo(db)
+	termRepo := pgstore.NewTermRepo(db)
+	battleHistoryRepo := pgstore.NewBattleRepo(db, userRepo)
+
+	hub := realtime.NewBattleHub()
+	battleService := battle.NewService(battle.ServiceConfig{
+		BattleStore:   battleRedisRepo,
+		PresenceStore: presenceRepo,
+		RosterStore:   termRepo,
+		CompleteStore: battleHistoryRepo,
+		Broadcaster:   hub,
+		RosterSize:    3,
+		EloKFactor:    cfg.EloKFactor,
 	})
-}
 
-func writeJSON(w http.ResponseWriter, status int, v any) {
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(status)
-	json.NewEncoder(w).Encode(v)
+	battleHandlers := handlers.NewBattleHandlers(battleService, cfg.BattleDevMode)
+	wsHandler := realtime.NewBattleWSHandler(battleService, hub)
+
+	router := apihttp.NewRouter(battleHandlers, wsHandler, db, redisClient)
+	addr := fmt.Sprintf(":%d", cfg.Port)
+	log.Printf("backend listening on %s", addr)
+	if err := http.ListenAndServe(addr, router); err != nil {
+		log.Fatal(err)
+	}
 }

@@ -75,6 +75,20 @@
   margin-bottom: 8px;
 }
 
+.player-battle-button {
+  border: 1px solid #2b587c;
+  border-radius: 8px;
+  padding: 8px 10px;
+  color: #e2e8f0;
+  background: #1b324a;
+  cursor: pointer;
+}
+
+.player-battle-button:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
 .player-dot {
   width: 12px;
   height: 12px;
