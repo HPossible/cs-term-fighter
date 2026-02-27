@@ -14,14 +14,13 @@ type AuthoritativeWorldConfig struct {
 	DefaultSpeed float64
 	// Default player collision radius in world units.
 	DefaultRadius float64
-	// If true, only one player may occupy a tile at the end of a tick.
-	PreventPlayerTileOverlap bool
 	// If true, AddPlayer will snap blocked spawns to a nearby walkable tile.
 	SnapSpawnToNearestWalkable bool
 	// Max BFS radius (in tiles) used when snapping spawns.
 	SpawnSnapRadius int
 }
 
+// Applying default configuration to the current server AuthoritativeWorldConfig struct
 func (c AuthoritativeWorldConfig) normalize(g *Grid) (AuthoritativeWorldConfig, error) {
 	if g == nil {
 		return c, errors.New("world: nil grid")
@@ -51,16 +50,16 @@ func (c AuthoritativeWorldConfig) normalize(g *Grid) (AuthoritativeWorldConfig, 
 
 // PlayerState is the authoritative server state for a player at a point in time.
 type PlayerState struct {
-	ID               string
-	Pos              Vec2
-	Tile             TilePos
-	Input            InputMask
-	Speed            float64
-	Radius           float64
-	LastHitTerrain   bool
+	ID                string
+	Pos               Vec2
+	Tile              TilePos
+	Input             InputMask
+	Speed             float64
+	Radius            float64
+	LastHitTerrain    bool // Potential
 	LastBlockedByPeer bool
-	LastEnteredTile  bool
-	LastTick         uint64
+	LastEnteredTile   bool
+	LastTick          uint64
 }
 
 // TileOccupancy is a snapshot-friendly occupancy record.
@@ -79,15 +78,15 @@ type WorldSnapshot struct {
 
 // PlayerTickUpdate records one player's simulation result for a tick.
 type PlayerTickUpdate struct {
-	ID                string
-	PrevPos           Vec2
-	Pos               Vec2
-	PrevTile          TilePos
-	Tile              TilePos
-	Input             InputMask
-	HitTerrain        bool
-	BlockedByPlayer   bool
-	EnteredNewTile    bool
+	ID              string
+	PrevPos         Vec2
+	Pos             Vec2
+	PrevTile        TilePos
+	Tile            TilePos
+	Input           InputMask
+	HitTerrain      bool
+	BlockedByPlayer bool
+	EnteredNewTile  bool
 }
 
 // TickResult contains the authoritative state transition for a single tick.
@@ -101,13 +100,13 @@ type TickResult struct {
 
 // AuthoritativeWorld hosts players on a shared grid and advances them server-side each tick.
 type AuthoritativeWorld struct {
-	mu       sync.RWMutex
-	grid     *Grid
-	mapDef   *MapDef
-	cfg      AuthoritativeWorldConfig
-	players  map[string]*serverPlayer
+	mu        sync.RWMutex // Lock
+	grid      *Grid
+	mapDef    *MapDef
+	cfg       AuthoritativeWorldConfig
+	players   map[string]*serverPlayer
 	occupancy map[TilePos][]string
-	tick     uint64
+	tick      uint64
 	updatedAt time.Time
 }
 
@@ -127,7 +126,7 @@ type tickCandidate struct {
 	update PlayerTickUpdate
 }
 
-// NewAuthoritativeWorld constructs a server-side simulation world over a collision grid.
+// NewAuthoritativeWorld constructs a server-side simulation world (AuthoritativeWorld struct instance) over a collision grid.
 func NewAuthoritativeWorld(g *Grid, cfg AuthoritativeWorldConfig) (*AuthoritativeWorld, error) {
 	cfg, err := cfg.normalize(g)
 	if err != nil {
@@ -144,7 +143,7 @@ func NewAuthoritativeWorld(g *Grid, cfg AuthoritativeWorldConfig) (*Authoritativ
 	}, nil
 }
 
-// NewAuthoritativeWorldFromMap constructs a world from a Pokemon-style map definition.
+// NewAuthoritativeWorldFromMap constructs a world (Tiles + Grid) from a Pokemon-style map definition.
 func NewAuthoritativeWorldFromMap(m *MapDef, cfg AuthoritativeWorldConfig) (*AuthoritativeWorld, error) {
 	if m == nil || m.Grid == nil {
 		return nil, errors.New("world: nil map definition or grid")
@@ -169,12 +168,30 @@ func (w *AuthoritativeWorld) TickCount() uint64 {
 	return w.tick
 }
 
+// ConnectPlayer inserts a newly connected player at the world default spawn.
+// If map metadata is available, map.PlayerSpawn is used; otherwise the nearest
+// walkable tile from origin is used.
+func (w *AuthoritativeWorld) ConnectPlayer(id string) (PlayerState, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+
+	spawn, err := w.defaultSpawnLocked()
+	if err != nil {
+		return PlayerState{}, err
+	}
+	return w.addPlayerLocked(id, spawn)
+}
+
 // AddPlayer inserts a player into authoritative state at the given world position.
 // If spawn is blocked and snapping is enabled, the player is placed at the nearest walkable tile center.
 func (w *AuthoritativeWorld) AddPlayer(id string, spawn Vec2) (PlayerState, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 
+	return w.addPlayerLocked(id, spawn)
+}
+
+func (w *AuthoritativeWorld) addPlayerLocked(id string, spawn Vec2) (PlayerState, error) {
 	var zero PlayerState
 	if id == "" {
 		return zero, errors.New("world: empty player id")
@@ -189,18 +206,11 @@ func (w *AuthoritativeWorld) AddPlayer(id string, spawn Vec2) (PlayerState, erro
 	}
 
 	p := &serverPlayer{
-		ID:     id,
-		Pos:    pos,
-		Speed:  w.cfg.DefaultSpeed,
-		Radius: w.cfg.DefaultRadius,
+		ID:       id,
+		Pos:      pos,
+		Speed:    w.cfg.DefaultSpeed,
+		Radius:   w.cfg.DefaultRadius,
 		LastTick: w.tick,
-	}
-
-	if w.cfg.PreventPlayerTileOverlap {
-		tile := w.grid.WorldToTile(pos)
-		if occupants := w.occupancy[tile]; len(occupants) > 0 {
-			return zero, errors.New("world: spawn tile occupied")
-		}
 	}
 
 	w.players[id] = p
@@ -214,11 +224,22 @@ func (w *AuthoritativeWorld) AddPlayerAtTile(id string, tile TilePos) (PlayerSta
 	return w.AddPlayer(id, tileCenter(w.grid, tile))
 }
 
+// DisconnectPlayer removes a disconnected player from authoritative state.
+func (w *AuthoritativeWorld) DisconnectPlayer(id string) bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.removePlayerLocked(id)
+}
+
 // RemovePlayer removes a player from authoritative state.
 func (w *AuthoritativeWorld) RemovePlayer(id string) bool {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 
+	return w.removePlayerLocked(id)
+}
+
+func (w *AuthoritativeWorld) removePlayerLocked(id string) bool {
 	if _, ok := w.players[id]; !ok {
 		return false
 	}
@@ -293,9 +314,8 @@ func (w *AuthoritativeWorld) Tick(dt float64) TickResult {
 	}
 
 	ids := w.sortedPlayerIDsLocked()
+	// Initialize a map with key type (string) and value type (tickCandidate), approximate size of len(ids)
 	candidates := make(map[string]tickCandidate, len(ids))
-	tileClaims := make(map[TilePos][]string, len(ids))
-
 	for _, id := range ids {
 		p := w.players[id]
 		prevPos := p.Pos
@@ -314,28 +334,6 @@ func (w *AuthoritativeWorld) Tick(dt float64) TickResult {
 			EnteredNewTile: enteredNewTile,
 		}
 		candidates[id] = tickCandidate{update: update}
-		tileClaims[nextTile] = append(tileClaims[nextTile], id)
-	}
-
-	if w.cfg.PreventPlayerTileOverlap {
-		for _, claimers := range tileClaims {
-			if len(claimers) <= 1 {
-				continue
-			}
-			sort.Strings(claimers)
-			winner := claimers[0]
-			for _, id := range claimers[1:] {
-				c := candidates[id]
-				if id == winner {
-					continue
-				}
-				c.update.Pos = c.update.PrevPos
-				c.update.Tile = c.update.PrevTile
-				c.update.EnteredNewTile = false
-				c.update.BlockedByPlayer = true
-				candidates[id] = c
-			}
-		}
 	}
 
 	updates := make([]PlayerTickUpdate, 0, len(ids))
@@ -370,7 +368,25 @@ func (w *AuthoritativeWorld) Tick(dt float64) TickResult {
 }
 
 // Run starts a fixed-rate server loop until ctx is canceled.
-// A TickResult is emitted after each authoritative tick.
+// Input Parameters:
+// 		1. Ctx:
+// 		2. tickInterval: duration for each tickInterval in units of miliseconds
+// 		3. AuthoritativeWorld: pointer to the world state object
+// Output:
+// 		1. Receive only channel of TickResult
+// Channels:
+// 		1. Motivation:
+// 			a.) returning channels allow sending a dynamic stream of updated world after every tick.
+// 			b.) doing otherwise would cause the run function to block forever in infinite loop without returning anything
+// 		2. Closing:	Channels should be closed when
+// 			a.) Sender is done sending forever
+// 			b.) Sender want receiver to know "no more values are coming"
+// Context:
+// 		1. Motivation: A context.Context is a control signal object that lets one part of your program tell another part:
+// 			a.) stop now (cancellation)
+// 			b.) (optionally) stop by this deadline/time
+// 			c.) (optionally) carry request-scoped values
+
 func (w *AuthoritativeWorld) Run(ctx context.Context, tickInterval time.Duration) <-chan TickResult {
 	ch := make(chan TickResult, 1)
 	if tickInterval <= 0 {
@@ -379,13 +395,17 @@ func (w *AuthoritativeWorld) Run(ctx context.Context, tickInterval time.Duration
 	}
 
 	go func() {
+		// Closing channel, when the current go routine finishes
 		defer close(ch)
 
 		ticker := time.NewTicker(tickInterval)
+		// Closing channel
 		defer ticker.Stop()
 
 		dt := tickInterval.Seconds()
+		// Infinite loop
 		for {
+			// Case order doesn't matter for select statement
 			select {
 			case <-ctx.Done():
 				return
@@ -393,6 +413,7 @@ func (w *AuthoritativeWorld) Run(ctx context.Context, tickInterval time.Duration
 				res := w.Tick(dt)
 				select {
 				case ch <- res:
+				// This case occurs when channel is blocked sending result, but receives context for done from caller. Should terminate the function immedaitely
 				case <-ctx.Done():
 					return
 				}
@@ -401,6 +422,27 @@ func (w *AuthoritativeWorld) Run(ctx context.Context, tickInterval time.Duration
 	}()
 
 	return ch
+}
+
+func (w *AuthoritativeWorld) defaultSpawnLocked() (Vec2, error) {
+	if w.mapDef != nil {
+		return tileCenter(w.grid, w.mapDef.PlayerSpawn), nil
+	}
+
+	start := TilePos{X: 0, Y: 0}
+	maxRadius := w.grid.W
+	if w.grid.H > maxRadius {
+		maxRadius = w.grid.H
+	}
+	if maxRadius < 1 {
+		maxRadius = 1
+	}
+
+	tile, ok := w.grid.NearestWalkable(start, maxRadius)
+	if !ok {
+		return Vec2{}, errors.New("world: no walkable spawn tile found")
+	}
+	return tileCenter(w.grid, tile), nil
 }
 
 func (w *AuthoritativeWorld) resolveSpawnLocked(spawn Vec2) (Vec2, error) {
@@ -484,6 +526,10 @@ func (w *AuthoritativeWorld) playerStateLocked(p *serverPlayer) PlayerState {
 }
 
 func (w *AuthoritativeWorld) sortedPlayerIDsLocked() []string {
+	// make parameters:
+	// 		1. Type
+	//		2. Current size
+	// 		3. Capacity
 	ids := make([]string, 0, len(w.players))
 	for id := range w.players {
 		ids = append(ids, id)

@@ -52,15 +52,14 @@ func TestAuthoritativeWorld_TickUpdatesPlayers(t *testing.T) {
 	assert.Equal(t, []string{"p1"}, snap.Occupancy[0].PlayerIDs)
 }
 
-// Purpose: Ensure same-tile claims are resolved deterministically when tile overlap prevention is enabled.
-func TestAuthoritativeWorld_PreventPlayerTileOverlap(t *testing.T) {
+// Purpose: Ensure multiple players can end a tick on the same tile for smoother movement.
+func TestAuthoritativeWorld_AllowsSharedTileAfterMovement(t *testing.T) {
 	t.Parallel()
 
 	g := mustGridFromASCII(t, []string{"..."})
 	w, err := NewAuthoritativeWorld(g, AuthoritativeWorldConfig{
-		DefaultSpeed:              1,
-		DefaultRadius:             0.1,
-		PreventPlayerTileOverlap:  true,
+		DefaultSpeed:               1,
+		DefaultRadius:              0.1,
 		SnapSpawnToNearestWalkable: true,
 	})
 	require.NoError(t, err)
@@ -79,25 +78,23 @@ func TestAuthoritativeWorld_PreventPlayerTileOverlap(t *testing.T) {
 	a := findTickUpdate(t, res.Updates, "a")
 	b := findTickUpdate(t, res.Updates, "b")
 
-	// Deterministic tie-break: lexicographically smaller player ID keeps the tile.
 	assert.Equal(t, TilePos{X: 1, Y: 0}, a.Tile)
 	assert.False(t, a.BlockedByPlayer)
 	assert.True(t, a.EnteredNewTile)
 
-	assert.Equal(t, TilePos{X: 2, Y: 0}, b.Tile)
-	assert.True(t, b.BlockedByPlayer)
-	assert.False(t, b.EnteredNewTile)
-	assert.Equal(t, b.PrevPos, b.Pos)
+	assert.Equal(t, TilePos{X: 1, Y: 0}, b.Tile)
+	assert.False(t, b.BlockedByPlayer)
+	assert.True(t, b.EnteredNewTile)
 
 	bState, ok := w.GetPlayer("b")
 	require.True(t, ok)
-	assert.True(t, bState.LastBlockedByPeer)
-	assert.Equal(t, TilePos{X: 2, Y: 0}, bState.Tile)
+	assert.False(t, bState.LastBlockedByPeer)
+	assert.Equal(t, TilePos{X: 1, Y: 0}, bState.Tile)
 
 	snap := w.Snapshot()
-	require.Len(t, snap.Occupancy, 2)
+	require.Len(t, snap.Occupancy, 1)
 	assert.Equal(t, TilePos{X: 1, Y: 0}, snap.Occupancy[0].Tile)
-	assert.Equal(t, TilePos{X: 2, Y: 0}, snap.Occupancy[1].Tile)
+	assert.Equal(t, []string{"a", "b"}, snap.Occupancy[0].PlayerIDs)
 }
 
 // Purpose: Confirm blocked spawn requests can be snapped to a nearby walkable tile center.
@@ -229,21 +226,101 @@ func TestAuthoritativeWorld_TickNegativeDTClampsAndOrders(t *testing.T) {
 	assert.Equal(t, TilePos{X: 0, Y: 1}, res.Snapshot.Occupancy[1].Tile)
 }
 
-// Purpose: Ensure spawn-time tile overlap checks reject multiple players on the same tile when enabled.
-func TestAuthoritativeWorld_PreventPlayerTileOverlapOnSpawn(t *testing.T) {
+// Purpose: Ensure multiple players can spawn on the same tile.
+func TestAuthoritativeWorld_AllowsSharedTileOnSpawn(t *testing.T) {
 	t.Parallel()
 
 	g := mustGridFromASCII(t, []string{"...."})
 	w, err := NewAuthoritativeWorld(g, AuthoritativeWorldConfig{
-		DefaultSpeed:             1,
-		DefaultRadius:            0.1,
-		PreventPlayerTileOverlap: true,
+		DefaultSpeed:  1,
+		DefaultRadius: 0.1,
 	})
 	require.NoError(t, err)
 
 	_, err = w.AddPlayer("a", Vec2{X: 0.5, Y: 0.5})
 	require.NoError(t, err)
 	_, err = w.AddPlayer("b", Vec2{X: 0.6, Y: 0.5}) // same tile as "a"
+	require.NoError(t, err)
+
+	snap := w.Snapshot()
+	require.Len(t, snap.Occupancy, 1)
+	assert.Equal(t, TilePos{X: 0, Y: 0}, snap.Occupancy[0].Tile)
+	assert.Equal(t, []string{"a", "b"}, snap.Occupancy[0].PlayerIDs)
+}
+
+// Purpose: Ensure connect/disconnect lifecycle uses map spawn and updates occupancy.
+func TestAuthoritativeWorld_ConnectDisconnect_UsesMapSpawn(t *testing.T) {
+	t.Parallel()
+
+	m, err := BuildPokemonMapFromASCII("arena", []string{
+		"###",
+		"#S#",
+		"###",
+	}, 1)
+	require.NoError(t, err)
+
+	w, err := NewAuthoritativeWorldFromMap(m, AuthoritativeWorldConfig{
+		DefaultSpeed:  1,
+		DefaultRadius: 0.1,
+	})
+	require.NoError(t, err)
+
+	p, err := w.ConnectPlayer("p1")
+	require.NoError(t, err)
+	assert.Equal(t, TilePos{X: 1, Y: 1}, p.Tile)
+
+	_, err = w.ConnectPlayer("p1")
+	require.Error(t, err)
+
+	snap := w.Snapshot()
+	require.Len(t, snap.Players, 1)
+	require.Len(t, snap.Occupancy, 1)
+	assert.Equal(t, []string{"p1"}, snap.Occupancy[0].PlayerIDs)
+
+	assert.True(t, w.DisconnectPlayer("p1"))
+	assert.False(t, w.DisconnectPlayer("p1"))
+
+	_, ok := w.GetPlayer("p1")
+	assert.False(t, ok)
+	after := w.Snapshot()
+	assert.Empty(t, after.Players)
+	assert.Empty(t, after.Occupancy)
+}
+
+// Purpose: Ensure connect uses the nearest walkable tile when map spawn metadata is unavailable.
+func TestAuthoritativeWorld_ConnectPlayer_UsesNearestWalkableWithoutMap(t *testing.T) {
+	t.Parallel()
+
+	g := mustGridFromASCII(t, []string{
+		"#.",
+		"##",
+	})
+	w, err := NewAuthoritativeWorld(g, AuthoritativeWorldConfig{
+		DefaultSpeed:  1,
+		DefaultRadius: 0.1,
+	})
+	require.NoError(t, err)
+
+	p, err := w.ConnectPlayer("p1")
+	require.NoError(t, err)
+	assert.Equal(t, TilePos{X: 1, Y: 0}, p.Tile)
+}
+
+// Purpose: Ensure connect fails when no walkable spawn exists.
+func TestAuthoritativeWorld_ConnectPlayer_FailsWithoutWalkableSpawn(t *testing.T) {
+	t.Parallel()
+
+	g := mustGridFromASCII(t, []string{
+		"##",
+		"##",
+	})
+	w, err := NewAuthoritativeWorld(g, AuthoritativeWorldConfig{
+		DefaultSpeed:  1,
+		DefaultRadius: 0.1,
+	})
+	require.NoError(t, err)
+
+	_, err = w.ConnectPlayer("p1")
 	require.Error(t, err)
 }
 
