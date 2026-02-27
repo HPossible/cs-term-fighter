@@ -3,9 +3,18 @@ import type { WorldPlayer } from '../../types/world'
 type PlayerInfoPanelProps = {
   selfPlayer: WorldPlayer
   inspectedPlayer: WorldPlayer | null
+  proximityTarget: WorldPlayer | null
+  isCreatingBattle: boolean
+  onInviteToBattle: () => void
 }
 
-export function PlayerInfoPanel({ selfPlayer, inspectedPlayer }: PlayerInfoPanelProps) {
+export function PlayerInfoPanel({
+  selfPlayer,
+  inspectedPlayer,
+  proximityTarget,
+  isCreatingBattle,
+  onInviteToBattle,
+}: PlayerInfoPanelProps) {
   return (
     <aside className="player-panel">
       <h2>Your Player</h2>
@@ -25,6 +34,25 @@ export function PlayerInfoPanel({ selfPlayer, inspectedPlayer }: PlayerInfoPanel
       <p>
         <span className="player-panel-label">Avatar:</span> {selfPlayer.avatarUrl ?? 'placeholder'}
       </p>
+
+      <h2 className="player-section-title">Battle Trigger</h2>
+      {proximityTarget ? (
+        <>
+          <p>
+            In range of <strong>{proximityTarget.username}</strong>
+          </p>
+          <button
+            className="player-battle-button"
+            type="button"
+            disabled={isCreatingBattle}
+            onClick={onInviteToBattle}
+          >
+            {isCreatingBattle ? 'Starting battle...' : 'Invite To Battle'}
+          </button>
+        </>
+      ) : (
+        <p className="player-panel-muted">No nearby opponent in battle range.</p>
+      )}
 
       <h2 className="player-section-title">Inspected Player</h2>
       {inspectedPlayer ? (

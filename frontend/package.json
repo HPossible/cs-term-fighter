@@ -8,7 +8,7 @@
     "build": "tsc -b && vite build",
     "lint": "eslint .",
     "preview": "vite preview",
-    "test": "rm -rf .test-dist && tsc -p tsconfig.test.json && node --test .test-dist/**/*.test.js"
+    "test": "node -e \"const fs=require('fs'); fs.rmSync('.test-dist',{recursive:true,force:true});\" && tsc -p tsconfig.test.json && node --test .test-dist/lib/worldLogic.test.js .test-dist/lib/battleReducer.test.js .test-dist/lib/battleApi.test.js"
   },
   "dependencies": {
     "react": "^19.2.0",

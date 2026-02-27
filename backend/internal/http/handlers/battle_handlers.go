@@ -1,0 +1,178 @@
+package handlers
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"log"
+	"net/http"
+
+	"cs-term-fighter/backend/internal/battle"
+	"cs-term-fighter/backend/internal/http/middleware"
+)
+
+type BattleHandlers struct {
+	Service interface {
+		CreateBattle(ctx context.Context, playerAID string, playerBID string) (*battle.BattleState, error)
+		GetBattle(ctx context.Context, battleID string) (*battle.BattleState, error)
+		SubmitMove(ctx context.Context, battleID string, playerID string, moveID string) (*battle.BattleState, error)
+		SelectActiveTerm(ctx context.Context, battleID string, playerID string, termID string) (*battle.BattleState, error)
+		Forfeit(ctx context.Context, battleID string, playerID string) (*battle.BattleState, error)
+	}
+	DevMode bool
+}
+
+type createBattleRequest struct {
+	PlayerAID string `json:"playerAId"`
+	PlayerBID string `json:"playerBId"`
+}
+
+type submitActionRequest struct {
+	PlayerID   string `json:"playerId"`
+	ActionType string `json:"actionType"`
+	MoveID     string `json:"moveId"`
+}
+
+type selectTermRequest struct {
+	PlayerID string `json:"playerId"`
+	TermID   string `json:"termId"`
+}
+
+type forfeitRequest struct {
+	PlayerID string `json:"playerId"`
+}
+
+func NewBattleHandlers(service interface {
+	CreateBattle(ctx context.Context, playerAID string, playerBID string) (*battle.BattleState, error)
+	GetBattle(ctx context.Context, battleID string) (*battle.BattleState, error)
+	SubmitMove(ctx context.Context, battleID string, playerID string, moveID string) (*battle.BattleState, error)
+	SelectActiveTerm(ctx context.Context, battleID string, playerID string, termID string) (*battle.BattleState, error)
+	Forfeit(ctx context.Context, battleID string, playerID string) (*battle.BattleState, error)
+}, devMode bool) *BattleHandlers {
+	return &BattleHandlers{Service: service, DevMode: devMode}
+}
+
+func (h *BattleHandlers) HandleCreateDevBattle(w http.ResponseWriter, r *http.Request) {
+	if !h.DevMode {
+		writeError(w, http.StatusForbidden, "dev battle creation is disabled")
+		return
+	}
+
+	var req createBattleRequest
+	if err := readJSON(r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+
+	state, err := h.Service.CreateBattle(r.Context(), req.PlayerAID, req.PlayerBID)
+	if err != nil {
+		writeBattleError(w, err)
+		return
+	}
+
+	writeJSON(w, http.StatusCreated, map[string]string{
+		"battleId": state.BattleID,
+		"status":   string(state.Status),
+	})
+}
+
+func (h *BattleHandlers) HandleGetBattle(w http.ResponseWriter, r *http.Request) {
+	state, err := h.Service.GetBattle(r.Context(), r.PathValue("battleId"))
+	if err != nil {
+		writeBattleError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, state)
+}
+
+func (h *BattleHandlers) HandleSubmitAction(w http.ResponseWriter, r *http.Request) {
+	battleID := r.PathValue("battleId")
+	var req submitActionRequest
+	if err := readJSON(r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if req.ActionType != "MOVE" {
+		writeError(w, http.StatusBadRequest, "only MOVE actionType is supported in MVP")
+		return
+	}
+	if err := middleware.RequireMatchingUserID(r, req.PlayerID); err != nil {
+		writeError(w, http.StatusUnauthorized, err.Error())
+		return
+	}
+
+	state, err := h.Service.SubmitMove(r.Context(), battleID, req.PlayerID, req.MoveID)
+	if err != nil {
+		writeBattleError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, state)
+}
+
+func (h *BattleHandlers) HandleSelectActiveTerm(w http.ResponseWriter, r *http.Request) {
+	battleID := r.PathValue("battleId")
+	var req selectTermRequest
+	if err := readJSON(r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if err := middleware.RequireMatchingUserID(r, req.PlayerID); err != nil {
+		writeError(w, http.StatusUnauthorized, err.Error())
+		return
+	}
+
+	state, err := h.Service.SelectActiveTerm(r.Context(), battleID, req.PlayerID, req.TermID)
+	if err != nil {
+		writeBattleError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, state)
+}
+
+func (h *BattleHandlers) HandleForfeit(w http.ResponseWriter, r *http.Request) {
+	battleID := r.PathValue("battleId")
+	var req forfeitRequest
+	if err := readJSON(r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if err := middleware.RequireMatchingUserID(r, req.PlayerID); err != nil {
+		writeError(w, http.StatusUnauthorized, err.Error())
+		return
+	}
+
+	state, err := h.Service.Forfeit(r.Context(), battleID, req.PlayerID)
+	if err != nil {
+		writeBattleError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, state)
+}
+
+func writeBattleError(w http.ResponseWriter, err error) {
+	if de, ok := battle.AsDomainError(err); ok {
+		writeError(w, de.Code, de.Message)
+		return
+	}
+	log.Printf("handler error: %v", err)
+	writeError(w, http.StatusInternalServerError, "internal server error")
+}
+
+func readJSON(r *http.Request, out any) error {
+	decoder := json.NewDecoder(r.Body)
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(out); err != nil {
+		return fmt.Errorf("invalid request body: %w", err)
+	}
+	return nil
+}
+
+func writeJSON(w http.ResponseWriter, status int, payload any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(payload)
+}
+
+func writeError(w http.ResponseWriter, status int, message string) {
+	writeJSON(w, status, map[string]string{"error": message})
+}

@@ -169,3 +169,102 @@ CREATE TABLE IF NOT EXISTS battles (
 CREATE INDEX IF NOT EXISTS idx_battles_completed_at ON battles(completed_at);
 CREATE INDEX IF NOT EXISTS idx_battles_player_a ON battles(player_a);
 CREATE INDEX IF NOT EXISTS idx_battles_player_b ON battles(player_b);
+
+-- deterministic dev seed data for battle MVP
+INSERT INTO users (id, username, email, elo, external_auth_id)
+VALUES
+  ('11111111-1111-1111-1111-111111111111', 'kelvin_dev', 'kelvin@dev.local', 1200, 'dev-kelvin'),
+  ('22222222-2222-2222-2222-222222222222', 'andy_dev', 'andy@dev.local', 1200, 'dev-andy')
+ON CONFLICT (id) DO NOTHING;
+
+INSERT INTO term_definitions (id, term_key, name, rarity, base_stats, moves)
+VALUES
+  (
+    'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa1',
+    'python',
+    'Python',
+    'COMMON',
+    '{"hp": 112, "power": 45}'::jsonb,
+    '[
+      {"moveId":"indent-strike","name":"Indent Strike","power":34,"accuracy":100,"pp":30},
+      {"moveId":"duck-typing","name":"Duck Typing","power":42,"accuracy":95,"pp":20},
+      {"moveId":"pip-blast","name":"Pip Blast","power":38,"accuracy":100,"pp":25},
+      {"moveId":"lambda-burst","name":"Lambda Burst","power":50,"accuracy":85,"pp":15}
+    ]'::jsonb
+  ),
+  (
+    'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa2',
+    'git',
+    'Git',
+    'COMMON',
+    '{"hp": 108, "power": 48}'::jsonb,
+    '[
+      {"moveId":"commit-cut","name":"Commit Cut","power":36,"accuracy":100,"pp":25},
+      {"moveId":"rebase-rush","name":"Rebase Rush","power":44,"accuracy":92,"pp":18},
+      {"moveId":"merge-smash","name":"Merge Smash","power":40,"accuracy":95,"pp":20},
+      {"moveId":"stash-break","name":"Stash Break","power":47,"accuracy":88,"pp":15}
+    ]'::jsonb
+  ),
+  (
+    'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa3',
+    'docker',
+    'Docker',
+    'RARE',
+    '{"hp": 120, "power": 43}'::jsonb,
+    '[
+      {"moveId":"container-crush","name":"Container Crush","power":35,"accuracy":100,"pp":28},
+      {"moveId":"compose-wave","name":"Compose Wave","power":41,"accuracy":96,"pp":22},
+      {"moveId":"image-storm","name":"Image Storm","power":46,"accuracy":90,"pp":17},
+      {"moveId":"layer-shield","name":"Layer Shield","power":33,"accuracy":100,"pp":30}
+    ]'::jsonb
+  ),
+  (
+    'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa4',
+    'react',
+    'React',
+    'COMMON',
+    '{"hp": 110, "power": 46}'::jsonb,
+    '[
+      {"moveId":"jsx-jab","name":"JSX Jab","power":35,"accuracy":100,"pp":30},
+      {"moveId":"hook-slam","name":"Hook Slam","power":43,"accuracy":93,"pp":18},
+      {"moveId":"fiber-flash","name":"Fiber Flash","power":40,"accuracy":95,"pp":22},
+      {"moveId":"state-surge","name":"State Surge","power":49,"accuracy":87,"pp":15}
+    ]'::jsonb
+  ),
+  (
+    'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa5',
+    'golang',
+    'Golang',
+    'RARE',
+    '{"hp": 118, "power": 44}'::jsonb,
+    '[
+      {"moveId":"goroutine-gale","name":"Goroutine Gale","power":37,"accuracy":100,"pp":26},
+      {"moveId":"channel-clash","name":"Channel Clash","power":45,"accuracy":91,"pp":18},
+      {"moveId":"mutex-maul","name":"Mutex Maul","power":42,"accuracy":95,"pp":20},
+      {"moveId":"pointer-pulse","name":"Pointer Pulse","power":48,"accuracy":89,"pp":16}
+    ]'::jsonb
+  ),
+  (
+    'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa6',
+    'redis',
+    'Redis',
+    'COMMON',
+    '{"hp": 106, "power": 47}'::jsonb,
+    '[
+      {"moveId":"cache-crash","name":"Cache Crash","power":36,"accuracy":100,"pp":28},
+      {"moveId":"pubsub-pulse","name":"PubSub Pulse","power":44,"accuracy":93,"pp":18},
+      {"moveId":"ttl-tornado","name":"TTL Tornado","power":41,"accuracy":95,"pp":20},
+      {"moveId":"key-sweep","name":"Key Sweep","power":46,"accuracy":90,"pp":17}
+    ]'::jsonb
+  )
+ON CONFLICT (id) DO NOTHING;
+
+INSERT INTO owned_terms (id, user_id, term_definition_id, nickname, level, xp, current_hp, max_hp, power)
+VALUES
+  ('bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbb001', '11111111-1111-1111-1111-111111111111', 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa1', 'Py', 8, 0, 112, 112, 45),
+  ('bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbb002', '11111111-1111-1111-1111-111111111111', 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa2', 'Gitty', 8, 0, 108, 108, 48),
+  ('bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbb003', '11111111-1111-1111-1111-111111111111', 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa3', 'Dock', 8, 0, 120, 120, 43),
+  ('bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbb004', '22222222-2222-2222-2222-222222222222', 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa4', 'Reacty', 8, 0, 110, 110, 46),
+  ('bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbb005', '22222222-2222-2222-2222-222222222222', 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa5', 'GoGo', 8, 0, 118, 118, 44),
+  ('bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbb006', '22222222-2222-2222-2222-222222222222', 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa6', 'Redi', 8, 0, 106, 106, 47)
+ON CONFLICT (id) DO NOTHING;
