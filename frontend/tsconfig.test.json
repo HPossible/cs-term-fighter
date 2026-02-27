@@ -7,9 +7,9 @@
     "skipLibCheck": true,
     "outDir": ".test-dist",
     "rootDir": "src",
-    "types": ["node"],
-    "lib": ["ES2022"],
+    "types": ["node", "vite/client"],
+    "lib": ["ES2022", "DOM"],
     "esModuleInterop": true
   },
-  "include": ["src/lib/worldLogic.ts", "src/lib/worldLogic.test.ts"]
+  "include": ["src/lib/*.ts", "src/lib/*.test.ts", "src/types/*.ts"]
 }
