@@ -1,29 +1,41 @@
 .world-layout {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 280px;
-  gap: 16px;
+  grid-template-columns: minmax(0, 1fr) 240px;
+  gap: 12px;
   min-height: 100vh;
-  padding: 24px;
+  padding: 12px;
   box-sizing: border-box;
+  background:
+    radial-gradient(700px 320px at 12% -5%, rgba(124, 207, 102, 0.22), transparent 70%),
+    radial-gradient(600px 280px at 95% 110%, rgba(56, 189, 248, 0.18), transparent 72%);
 }
 
 .world-main {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 10px;
   min-width: 0;
+}
+
+.world-header {
+  border: 1px solid rgba(56, 92, 125, 0.7);
+  border-radius: 12px;
+  padding: 10px 14px;
+  background: linear-gradient(135deg, rgba(12, 30, 22, 0.88), rgba(16, 32, 52, 0.85));
+  backdrop-filter: blur(2px);
 }
 
 .world-header h1 {
   margin: 0;
-  font-size: 1.5rem;
+  font-size: 1.35rem;
   color: #f8fafc;
+  letter-spacing: 0.03em;
 }
 
 .world-header p {
   margin: 6px 0 0;
-  color: #cbd5e1;
-  font-size: 0.95rem;
+  color: #c0d4e9;
+  font-size: 0.9rem;
 }
 
 .world-canvas {
@@ -37,12 +49,15 @@
 }
 
 .player-panel {
-  border: 1px solid #2d405e;
-  border-radius: 10px;
+  border: 1px solid rgba(56, 92, 125, 0.7);
+  border-radius: 12px;
   padding: 16px;
-  background: #111c2f;
+  background: linear-gradient(160deg, rgba(17, 28, 47, 0.95), rgba(18, 36, 28, 0.9));
   color: #e2e8f0;
   height: fit-content;
+  position: sticky;
+  top: 12px;
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.26);
 }
 
 .player-panel h2 {

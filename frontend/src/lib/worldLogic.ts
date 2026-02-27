@@ -30,6 +30,11 @@ export function generateTerrain(world: WorldConfig): TerrainTile[] {
       const onForestTrailC = onForestBlockC && (y === 17 || x === 6 || x === 10 || (x >= 4 && x <= 11 && y === 20))
       const inForest = onForestBlockA || onForestBlockB || onForestBlockC
       const onForestTrail = onForestTrailA || onForestTrailB || onForestTrailC
+      const onGrassFieldA = x >= 14 && x <= 25 && y >= 3 && y <= 10
+      const onGrassFieldB = x >= 16 && x <= 30 && y >= 21 && y <= 29
+      const onGrassFieldC = x >= 34 && x <= 49 && y >= 10 && y <= 20
+      const onLargeGrassField = onGrassFieldA || onGrassFieldB || onGrassFieldC
+      const onFieldClearing = onLargeGrassField && ((x+y) % 9 === 0 || (x % 7 === 0 && y % 5 === 0))
 
       if (onMainPath) {
         type = 'path'
@@ -37,6 +42,8 @@ export function generateTerrain(world: WorldConfig): TerrainTile[] {
         type = 'water'
       } else if (onForestTrail) {
         type = 'path'
+      } else if (onLargeGrassField && !onFieldClearing) {
+        type = 'tall_grass'
       } else if (inForest && (x + y) % 3 === 0) {
         type = 'tree'
       } else if (inForest && (x * 7 + y * 9) % 8 === 0) {

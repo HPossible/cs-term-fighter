@@ -12,8 +12,8 @@ import '../styles/world.css'
 import type { GridPosition, TileType, WorldConfig, WorldPlayer } from '../types/world'
 
 const WORLD: WorldConfig = {
-  width: 40,
-  height: 24,
+  width: 52,
+  height: 31,
   tileSize: 28,
 }
 
@@ -95,14 +95,19 @@ export function WorldPage() {
   }, [selfRenderPosition])
 
   useEffect(() => {
-    const pickDirection = (): GridPosition | null => {
-      const priority = ['ArrowUp', 'w', 'ArrowDown', 's', 'ArrowLeft', 'a', 'ArrowRight', 'd']
-      for (const key of priority) {
-        if (activeKeysRef.current.has(key)) {
-          return MOVE_KEYS[key]
-        }
+    const computeDirection = (): GridPosition | null => {
+      const keys = activeKeysRef.current
+      const up = keys.has('ArrowUp') || keys.has('w')
+      const down = keys.has('ArrowDown') || keys.has('s')
+      const left = keys.has('ArrowLeft') || keys.has('a')
+      const right = keys.has('ArrowRight') || keys.has('d')
+
+      const x = (right ? 1 : 0) - (left ? 1 : 0)
+      const y = (down ? 1 : 0) - (up ? 1 : 0)
+      if (x === 0 && y === 0) {
+        return null
       }
-      return null
+      return { x: Math.sign(x), y: Math.sign(y) }
     }
 
     const beginStepIfPossible = (timestamp: number) => {
@@ -173,7 +178,7 @@ export function WorldPage() {
       }
       event.preventDefault()
       activeKeysRef.current.add(key)
-      activeDirectionRef.current = pickDirection()
+      activeDirectionRef.current = computeDirection()
     }
 
     const handleKeyUp = (event: KeyboardEvent) => {
@@ -182,7 +187,7 @@ export function WorldPage() {
         return
       }
       activeKeysRef.current.delete(key)
-      activeDirectionRef.current = pickDirection()
+      activeDirectionRef.current = computeDirection()
     }
 
     const handleBlur = () => {
@@ -234,7 +239,7 @@ export function WorldPage() {
         <header className="world-header">
           <h1>CS Term Fighter World</h1>
           <p>
-            Local mode. Move with WASD or arrows. Position: ({selfPosition.x}, {selfPosition.y})
+            Local mode. Move with WASD or arrows (diagonal supported). Position: ({selfPosition.x}, {selfPosition.y})
           </p>
         </header>
         <WorldCanvas
