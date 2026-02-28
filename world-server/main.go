@@ -1,3 +1,5 @@
+// Redis could be used to store the inventory data for each player online
+
 package main
 
 import (
@@ -8,67 +10,16 @@ import (
 	"net/http"
 	"os"
 	"strconv"
+	"strings"
+	"sync/atomic"
 	"time"
-	"math/rand"
+
+	gamemap "cs-term-fighter/backend/map"
 
 	"github.com/gorilla/websocket"
 	"github.com/joho/godotenv"
 	"github.com/redis/go-redis/v9"
 )
-
-type Pos struct {
-	X int `json:"x"`
-	Y int `json:"y"`
-}
-
-type ClientMsg struct {
-	Type   string `json:"type"`
-	UserID string `json:"userId,omitempty"`
-	X      int    `json:"x,omitempty"`
-	Y      int    `json:"y,omitempty"`
-}
-
-type ServerMsg struct {
-	Type   string `json:"type"`
-	Error  string `json:"error,omitempty"`
-	World  string `json:"worldId,omitempty"`
-	UserID string `json:"userId,omitempty"`
-	Pos    *Pos   `json:"pos,omitempty"`
-}
-
-const presenceTTL = 90 * time.Second
-
-func worldPlayersKey(worldID string) string { return fmt.Sprintf("world:%s:players", worldID) }
-func worldPosKey(worldID string) string     { return fmt.Sprintf("world:%s:pos", worldID) }
-func presenceKey(userID string) string      { return fmt.Sprintf("presence:user:%s", userID) }
-
-func chooseSpawn(cfg config) Pos {
-	return Pos{X: rand.Intn(cfg.width), Y: rand.Intn(cfg.height)}
-}
-
-func setPresence(ctx context.Context, rdb *redis.Client, cfg config, userID string, p Pos, status string) error {
-	key := presenceKey(userID)
-
-	fields := map[string]any{
-		"status":         status,        // e.g. IN_WORLD
-		"currentWorldId": cfg.worldID,    // runtime state
-		"x":              p.X,
-		"y":              p.Y,
-		"playerId":       userID,         // if you later split IDs, change this
-		"lastSeenAt":     time.Now().UTC().Format(time.RFC3339),
-	}
-
-	if err := rdb.HSet(ctx, key, fields).Err(); err != nil {
-		return err
-	}
-	return rdb.Expire(ctx, key, presenceTTL).Err()
-}
-
-func removeFromWorld(ctx context.Context, rdb *redis.Client, cfg config, userID string) {
-	_ = rdb.SRem(ctx, worldPlayersKey(cfg.worldID), userID).Err()
-	_ = rdb.HDel(ctx, worldPosKey(cfg.worldID), userID).Err()
-	_ = rdb.Del(ctx, presenceKey(userID)).Err()
-}
 
 type config struct {
 	port      int
@@ -76,6 +27,7 @@ type config struct {
 	worldID   string
 	width     int
 	height    int
+	tickMS    int
 }
 
 func getEnv(key, fallback string) string {
@@ -100,6 +52,7 @@ func loadConfig() config {
 		worldID:   getEnv("WORLD_ID", "world-1"),
 		width:     mustAtoi(getEnv("WORLD_WIDTH", "100"), 100),
 		height:    mustAtoi(getEnv("WORLD_HEIGHT", "100"), 100),
+		tickMS:    mustAtoi(getEnv("WORLD_TICK_MS", "50"), 50),
 	}
 }
 
@@ -109,16 +62,285 @@ var upgrader = websocket.Upgrader{
 	},
 }
 
+var playerSeq atomic.Uint64
+
+type wsClientMessage struct {
+	Type     string          `json:"type"`
+	PlayerID string          `json:"playerId,omitempty"`
+	Input    *wsInputPayload `json:"input,omitempty"`
+}
+
+type wsInputPayload struct {
+	Up    bool `json:"up"`
+	Down  bool `json:"down"`
+	Left  bool `json:"left"`
+	Right bool `json:"right"`
+}
+
+func (p wsInputPayload) mask() gamemap.InputMask {
+	var in gamemap.InputMask
+	if p.Up {
+		in |= gamemap.InUp
+	}
+	if p.Down {
+		in |= gamemap.InDown
+	}
+	if p.Left {
+		in |= gamemap.InLeft
+	}
+	if p.Right {
+		in |= gamemap.InRight
+	}
+	return in
+}
+
+type wsServerMessage struct {
+	Type     string                 `json:"type"`
+	Error    string                 `json:"error,omitempty"`
+	WorldID  string                 `json:"worldId,omitempty"`
+	PlayerID string                 `json:"playerId,omitempty"`
+	Map      *gamemap.Grid          `json:"map,omitempty"`
+	Player   *gamemap.PlayerState   `json:"player,omitempty"`
+	Snapshot *gamemap.WorldSnapshot `json:"snapshot,omitempty"`
+	Tick     uint64                 `json:"tick,omitempty"`
+}
+
+type wsClient struct {
+	conn     *websocket.Conn
+	send     chan []byte
+	playerID string
+}
+
+type registerCommand struct {
+	client *wsClient
+}
+
+type unregisterCommand struct {
+	client *wsClient
+}
+
+type addPlayerCommand struct {
+	client      *wsClient
+	requestedID string
+}
+
+type inputCommand struct {
+	client *wsClient
+	input  gamemap.InputMask
+}
+
+type disconnectCommand struct {
+	client *wsClient
+}
+
+type worldHub struct {
+	worldID      string
+	world        *gamemap.AuthoritativeWorld
+	mapState     *gamemap.Grid
+	tickInterval time.Duration
+
+	register   chan registerCommand
+	unregister chan unregisterCommand
+	addPlayer  chan addPlayerCommand
+	setInput   chan inputCommand
+	disconnect chan disconnectCommand
+
+	clients        map[*wsClient]struct{}
+	playerToClient map[string]*wsClient
+}
+
+func newWorldHub(worldID string, world *gamemap.AuthoritativeWorld, mapState *gamemap.Grid, tickInterval time.Duration) *worldHub {
+	return &worldHub{
+		worldID:        worldID,
+		world:          world,
+		mapState:       mapState,
+		tickInterval:   tickInterval,
+		register:       make(chan registerCommand, 256),
+		unregister:     make(chan unregisterCommand, 256),
+		addPlayer:      make(chan addPlayerCommand, 1024),
+		setInput:       make(chan inputCommand, 4096),
+		disconnect:     make(chan disconnectCommand, 1024),
+		clients:        make(map[*wsClient]struct{}),
+		playerToClient: make(map[string]*wsClient),
+	}
+}
+
+func (h *worldHub) run(ctx context.Context) {
+	ticker := time.NewTicker(h.tickInterval)
+	defer ticker.Stop()
+
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case cmd := <-h.register:
+			h.clients[cmd.client] = struct{}{}
+			h.sendToClient(cmd.client, wsServerMessage{
+				Type:    "connected",
+				WorldID: h.worldID,
+				Map:     h.mapState,
+			})
+		case cmd := <-h.unregister:
+			h.removeClient(cmd.client)
+		case cmd := <-h.addPlayer:
+			h.handleAddPlayer(cmd)
+		case cmd := <-h.setInput:
+			if cmd.client.playerID == "" {
+				h.sendToClient(cmd.client, wsServerMessage{
+					Type:  "error",
+					Error: "world: add player before sending input",
+				})
+				continue
+			}
+			if err := h.world.SetPlayerInput(cmd.client.playerID, cmd.input); err != nil {
+				h.sendToClient(cmd.client, wsServerMessage{Type: "error", Error: err.Error()})
+			}
+		case cmd := <-h.disconnect:
+			if cmd.client.playerID == "" {
+				continue
+			}
+			playerID := cmd.client.playerID
+			h.world.DisconnectPlayer(playerID)
+			delete(h.playerToClient, playerID)
+			cmd.client.playerID = ""
+			h.sendToClient(cmd.client, wsServerMessage{
+				Type:    "player_disconnected",
+				WorldID: h.worldID,
+			})
+		case <-ticker.C:
+			res := h.world.Tick(h.tickInterval.Seconds())
+			h.broadcast(wsServerMessage{
+				Type:     "world_tick",
+				WorldID:  h.worldID,
+				Tick:     res.Tick,
+				Snapshot: &res.Snapshot,
+			})
+		}
+	}
+}
+
+func (h *worldHub) handleAddPlayer(cmd addPlayerCommand) {
+	if cmd.client.playerID != "" {
+		h.sendToClient(cmd.client, wsServerMessage{
+			Type:  "error",
+			Error: "world: client already has a player",
+		})
+		return
+	}
+
+	playerID := strings.TrimSpace(cmd.requestedID)
+	if playerID == "" {
+		playerID = fmt.Sprintf("p-%d", playerSeq.Add(1))
+	}
+
+	state, err := h.world.AddPlayer(playerID)
+	if err != nil {
+		h.sendToClient(cmd.client, wsServerMessage{Type: "error", Error: err.Error()})
+		return
+	}
+
+	cmd.client.playerID = playerID
+	h.playerToClient[playerID] = cmd.client
+	h.sendToClient(cmd.client, wsServerMessage{
+		Type:     "player_added",
+		WorldID:  h.worldID,
+		PlayerID: playerID,
+		Player:   &state,
+	})
+}
+
+func (h *worldHub) removeClient(c *wsClient) {
+	if _, ok := h.clients[c]; !ok {
+		return
+	}
+	delete(h.clients, c)
+	if c.playerID != "" {
+		h.world.DisconnectPlayer(c.playerID)
+		delete(h.playerToClient, c.playerID)
+		c.playerID = ""
+	}
+	close(c.send)
+}
+
+func (h *worldHub) broadcast(msg wsServerMessage) {
+	payload, err := json.Marshal(msg)
+	if err != nil {
+		log.Printf("marshal broadcast failed: %v", err)
+		return
+	}
+	for c := range h.clients {
+		enqueuePayload(c, payload)
+	}
+}
+
+func (h *worldHub) sendToClient(c *wsClient, msg wsServerMessage) {
+	payload, err := json.Marshal(msg)
+	if err != nil {
+		log.Printf("marshal client message failed: %v", err)
+		return
+	}
+	enqueuePayload(c, payload)
+}
+
+func sendDirect(c *wsClient, msg wsServerMessage) {
+	payload, err := json.Marshal(msg)
+	if err != nil {
+		return
+	}
+	enqueuePayload(c, payload)
+}
+
+
+// enqueuePayload creates an async send queue per client
+//		1. It decouples prodcucers from socket writes: hub logic just enqueues; writer goroutine owns actual writes.
+// 		2. Prevents hub blocking on slow clients: if the client consumes slowly and pipe block, we drop the updates instead of stalling server
+func enqueuePayload(c *wsClient, payload []byte) {
+	defer func() {
+		// Channel may be closed by hub unregister while another goroutine is reporting an error.
+		_ = recover()
+	}()
+	select {
+	case c.send <- payload:
+	default:
+	}
+}
+
 func main() {
+	// Loads environment variables and setup configuration.
 	_ = godotenv.Load()
 	cfg := loadConfig()
 	ctx := context.Background()
-	rand.Seed(time.Now().UnixNano())
 
+	// Redis client object setup
 	rdb := redis.NewClient(&redis.Options{Addr: cfg.redisAddr})
 	if err := rdb.Ping(ctx).Err(); err != nil {
 		log.Printf("redis unavailable at startup: %v", err)
 	}
+
+	// Backend world map initialization.
+	world, err := gamemap.NewAuthoritativeWorld(
+		cfg.worldID,
+		cfg.width,
+		cfg.height,
+		1,
+		true,
+		gamemap.AuthoritativeWorldConfig{},
+	)
+	if err != nil {
+		log.Fatalf("failed to construct authoritative world: %v", err)
+	}
+	worldGrid := world.Grid()
+
+	tickInterval := time.Duration(cfg.tickMS) * time.Millisecond
+	if tickInterval <= 0 {
+		tickInterval = 50 * time.Millisecond
+	}
+
+	// Map state should store the stationary part of the map that is sent once to newly joined client at the start
+	mapState := worldGrid.Clone()
+	// Initialized a shared hub goroutine that manages all ws clients
+	hub := newWorldHub(cfg.worldID, world, mapState, tickInterval)
+	go hub.run(ctx)
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("/health", func(w http.ResponseWriter, r *http.Request) {
@@ -126,36 +348,55 @@ func main() {
 		defer cancel()
 
 		redisUp := rdb.Ping(checkCtx).Err() == nil
+		snap := world.Snapshot()
 
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"status":      "ok",
 			"service":     "world-server",
 			"worldId":     cfg.worldID,
-			"worldWidth":  cfg.width,
-			"worldHeight": cfg.height,
+			"worldWidth":  worldGrid.W,
+			"worldHeight": worldGrid.H,
+			"tickMs":      cfg.tickMS,
+			"players":     len(snap.Players),
 			"redis":       redisUp,
 		})
 	})
 
+	// Each client gets its own handler goroutine for each /ws request
 	mux.HandleFunc("/ws", func(w http.ResponseWriter, r *http.Request) {
+		// Turning HTTP request to web socket handshake (conn is the new websocket)
+		// A new wsClient initialized and is registered in hub
 		conn, err := upgrader.Upgrade(w, r, nil)
 		if err != nil {
 			log.Printf("websocket upgrade failed: %v", err)
 			return
 		}
-		defer conn.Close()
-
-		userID := ""
-		joined := false
-		pos := Pos{X: 0, Y: 0}
+		client := &wsClient{
+			conn: conn,
+			send: make(chan []byte, 128),
+		}
+		hub.register <- registerCommand{client: client}
 
 		defer func() {
-			// On disconnect: clean up Redis membership/position/presence
-			if joined && userID != "" {
-				removeFromWorld(context.Background(), rdb, cfg, userID)
+			hub.unregister <- unregisterCommand{client: client}
+			_ = conn.Close()
+		}()
+
+
+		// A writter goroutine for each client is spawned, it writes the payload for each wsClient object to client.
+		// Writes as long the wsClient.send channel is open 
+		go func() {
+			for payload := range client.send {
+				_ = conn.SetWriteDeadline(time.Now().Add(5 * time.Second))
+				if err := conn.WriteMessage(websocket.TextMessage, payload); err != nil {
+					_ = conn.Close()
+					return
+				}
 			}
 		}()
+
+		conn.SetReadLimit(4 << 10) // 4KB
 
 		for {
 			_, payload, err := conn.ReadMessage()
@@ -163,82 +404,41 @@ func main() {
 				return
 			}
 
-			var msg ClientMsg
+			var msg wsClientMessage
 			if err := json.Unmarshal(payload, &msg); err != nil {
-				_ = conn.WriteJSON(ServerMsg{Type: "error", Error: "invalid json"})
+				sendDirect(client, wsServerMessage{
+					Type:  "error",
+					Error: "world: invalid json payload",
+				})
 				continue
 			}
 
 			switch msg.Type {
-
-			case "join":
-				if msg.UserID == "" {
-					_ = conn.WriteJSON(ServerMsg{Type: "error", Error: "missing userId"})
+			case "add_player":
+				hub.addPlayer <- addPlayerCommand{
+					client:      client,
+					requestedID: msg.PlayerID,
+				}
+			case "input":
+				if msg.Input == nil {
+					sendDirect(client, wsServerMessage{
+						Type:  "error",
+						Error: "world: missing input payload",
+					})
 					continue
 				}
-
-				userID = msg.UserID
-				pos = chooseSpawn(cfg)
-
-				posBytes, _ := json.Marshal(pos)
-
-				// 1) mark membership
-				if err := rdb.SAdd(r.Context(), worldPlayersKey(cfg.worldID), userID).Err(); err != nil {
-					_ = conn.WriteJSON(ServerMsg{Type: "error", Error: "redis SADD failed"})
-					continue
+				hub.setInput <- inputCommand{
+					client: client,
+					input:  msg.Input.mask(),
 				}
-				// 2) store position
-				if err := rdb.HSet(r.Context(), worldPosKey(cfg.worldID), userID, string(posBytes)).Err(); err != nil {
-					_ = conn.WriteJSON(ServerMsg{Type: "error", Error: "redis HSET failed"})
-					continue
-				}
-				// 3) runtime presence + TTL
-				if err := setPresence(r.Context(), rdb, cfg, userID, pos, "IN_WORLD"); err != nil {
-					_ = conn.WriteJSON(ServerMsg{Type: "error", Error: "redis presence failed"})
-					continue
-				}
-
-				joined = true
-				_ = conn.WriteJSON(ServerMsg{Type: "joined", World: cfg.worldID, UserID: userID, Pos: &pos})
-
-			case "move":
-				if !joined || userID == "" {
-					_ = conn.WriteJSON(ServerMsg{Type: "error", Error: "must join first"})
-					continue
-				}
-
-				// bounds check
-				if msg.X < 0 || msg.X >= cfg.width || msg.Y < 0 || msg.Y >= cfg.height {
-					_ = conn.WriteJSON(ServerMsg{Type: "error", Error: "out of bounds"})
-					continue
-				}
-
-				pos = Pos{X: msg.X, Y: msg.Y}
-				posBytes, _ := json.Marshal(pos)
-
-				if err := rdb.HSet(r.Context(), worldPosKey(cfg.worldID), userID, string(posBytes)).Err(); err != nil {
-					_ = conn.WriteJSON(ServerMsg{Type: "error", Error: "redis update failed"})
-					continue
-				}
-				_ = setPresence(r.Context(), rdb, cfg, userID, pos, "IN_WORLD")
-
-				_ = conn.WriteJSON(ServerMsg{Type: "moved", World: cfg.worldID, UserID: userID, Pos: &pos})
-
-			case "ping":
-				if joined && userID != "" {
-					_ = setPresence(r.Context(), rdb, cfg, userID, pos, "IN_WORLD")
-				}
-				_ = conn.WriteJSON(ServerMsg{Type: "pong"})
-
-			case "leave":
-				if joined && userID != "" {
-					removeFromWorld(r.Context(), rdb, cfg, userID)
-				}
-				_ = conn.WriteJSON(ServerMsg{Type: "left", World: cfg.worldID, UserID: userID})
+			case "disconnect":
+				hub.disconnect <- disconnectCommand{client: client}
 				return
-
 			default:
-				_ = conn.WriteJSON(ServerMsg{Type: "error", Error: "unknown message type"})
+				sendDirect(client, wsServerMessage{
+					Type:  "error",
+					Error: "world: unsupported message type",
+				})
 			}
 		}
 	})

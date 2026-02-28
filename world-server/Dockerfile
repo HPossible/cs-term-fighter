@@ -1,15 +1,15 @@
-FROM golang:1.24-alpine AS build
+FROM golang:1.25-alpine AS build
 WORKDIR /app
-
-COPY go.mod go.sum ./
-RUN go mod download
 
 COPY . .
-RUN go build -o world-server .
+WORKDIR /app/world-server
+RUN go mod download
+RUN CGO_ENABLED=0 GOOS=linux go build -o /app/world-server-bin .
 
 FROM alpine:3.20
+RUN apk --no-cache add ca-certificates tzdata
 WORKDIR /app
-COPY --from=build /app/world-server ./world-server
+COPY --from=build /app/world-server-bin ./world-server
 
 EXPOSE 8080
 CMD ["./world-server"]

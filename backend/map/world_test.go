@@ -2,6 +2,7 @@ package gamemap
 
 import (
 	"context"
+	"math/rand"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -12,15 +13,9 @@ import (
 func TestAuthoritativeWorld_TickUpdatesPlayers(t *testing.T) {
 	t.Parallel()
 
-	g := mustGridFromASCII(t, []string{"....."})
-	w, err := NewAuthoritativeWorld(g, AuthoritativeWorldConfig{
-		DefaultSpeed:  1,
-		DefaultRadius: 0.1,
-	})
-	require.NoError(t, err)
+	w := newWorldFromASCII(t, []string{"....."})
 
-	state, err := w.AddPlayer("p1", Vec2{X: 0.5, Y: 0.5})
-	require.NoError(t, err)
+	state := addPlayerAtTile(t, w, "p1", TilePos{X: 0, Y: 0})
 	assert.Equal(t, TilePos{X: 0, Y: 0}, state.Tile)
 
 	require.NoError(t, w.SetPlayerInput("p1", InRight))
@@ -52,23 +47,28 @@ func TestAuthoritativeWorld_TickUpdatesPlayers(t *testing.T) {
 	assert.Equal(t, []string{"p1"}, snap.Occupancy[0].PlayerIDs)
 }
 
-// Purpose: Ensure same-tile claims are resolved deterministically when tile overlap prevention is enabled.
-func TestAuthoritativeWorld_PreventPlayerTileOverlap(t *testing.T) {
+// Purpose: Ensure movement is discrete (max one tile step per tick) regardless of dt.
+func TestAuthoritativeWorld_DiscreteMovement_OneTilePerTick(t *testing.T) {
 	t.Parallel()
 
-	g := mustGridFromASCII(t, []string{"..."})
-	w, err := NewAuthoritativeWorld(g, AuthoritativeWorldConfig{
-		DefaultSpeed:              1,
-		DefaultRadius:             0.1,
-		PreventPlayerTileOverlap:  true,
-		SnapSpawnToNearestWalkable: true,
-	})
-	require.NoError(t, err)
+	w := newWorldFromASCII(t, []string{"......"})
 
-	_, err = w.AddPlayer("a", Vec2{X: 0.5, Y: 0.5})
-	require.NoError(t, err)
-	_, err = w.AddPlayer("b", Vec2{X: 2.5, Y: 0.5})
-	require.NoError(t, err)
+	addPlayerAtTile(t, w, "p1", TilePos{X: 0, Y: 0})
+	require.NoError(t, w.SetPlayerInput("p1", InRight))
+
+	res := w.Tick(5.0)
+	require.Len(t, res.Updates, 1)
+	assert.Equal(t, TilePos{X: 1, Y: 0}, res.Updates[0].Tile)
+}
+
+// Purpose: Ensure a move into an occupied tile is blocked.
+func TestAuthoritativeWorld_BlocksMoveIntoOccupiedTile(t *testing.T) {
+	t.Parallel()
+
+	w := newWorldFromASCII(t, []string{"..."})
+
+	addPlayerAtTile(t, w, "a", TilePos{X: 0, Y: 0})
+	addPlayerAtTile(t, w, "b", TilePos{X: 2, Y: 0})
 
 	require.NoError(t, w.SetPlayerInput("a", InRight))
 	require.NoError(t, w.SetPlayerInput("b", InLeft))
@@ -79,7 +79,6 @@ func TestAuthoritativeWorld_PreventPlayerTileOverlap(t *testing.T) {
 	a := findTickUpdate(t, res.Updates, "a")
 	b := findTickUpdate(t, res.Updates, "b")
 
-	// Deterministic tie-break: lexicographically smaller player ID keeps the tile.
 	assert.Equal(t, TilePos{X: 1, Y: 0}, a.Tile)
 	assert.False(t, a.BlockedByPlayer)
 	assert.True(t, a.EnteredNewTile)
@@ -87,7 +86,6 @@ func TestAuthoritativeWorld_PreventPlayerTileOverlap(t *testing.T) {
 	assert.Equal(t, TilePos{X: 2, Y: 0}, b.Tile)
 	assert.True(t, b.BlockedByPlayer)
 	assert.False(t, b.EnteredNewTile)
-	assert.Equal(t, b.PrevPos, b.Pos)
 
 	bState, ok := w.GetPlayer("b")
 	require.True(t, ok)
@@ -97,87 +95,36 @@ func TestAuthoritativeWorld_PreventPlayerTileOverlap(t *testing.T) {
 	snap := w.Snapshot()
 	require.Len(t, snap.Occupancy, 2)
 	assert.Equal(t, TilePos{X: 1, Y: 0}, snap.Occupancy[0].Tile)
+	assert.Equal(t, []string{"a"}, snap.Occupancy[0].PlayerIDs)
 	assert.Equal(t, TilePos{X: 2, Y: 0}, snap.Occupancy[1].Tile)
-}
-
-// Purpose: Confirm blocked spawn requests can be snapped to a nearby walkable tile center.
-func TestAuthoritativeWorld_AddPlayerSnapsBlockedSpawn(t *testing.T) {
-	t.Parallel()
-
-	g := mustGridFromASCII(t, []string{".#."})
-	w, err := NewAuthoritativeWorld(g, AuthoritativeWorldConfig{
-		DefaultSpeed:               1,
-		DefaultRadius:              0.1,
-		SnapSpawnToNearestWalkable: true,
-		SpawnSnapRadius:            4,
-	})
-	require.NoError(t, err)
-
-	p, err := w.AddPlayer("trainer", Vec2{X: 1.5, Y: 0.5}) // blocked center tile
-	require.NoError(t, err)
-
-	// BFS in Grid.NearestWalkable checks right before left.
-	assert.Equal(t, TilePos{X: 2, Y: 0}, p.Tile)
-	assert.InDelta(t, 2.5, p.Pos.X, 1e-9)
-	assert.InDelta(t, 0.5, p.Pos.Y, 1e-9)
-}
-
-// Purpose: Confirm blocked spawns are rejected when spawn snapping is disabled.
-func TestAuthoritativeWorld_AddPlayerBlockedSpawnWithoutSnapFails(t *testing.T) {
-	t.Parallel()
-
-	g := mustGridFromASCII(t, []string{".#."})
-	w, err := NewAuthoritativeWorld(g, AuthoritativeWorldConfig{
-		DefaultSpeed:  1,
-		DefaultRadius: 0.1,
-	})
-	require.NoError(t, err)
-
-	_, err = w.AddPlayer("trainer", Vec2{X: 1.5, Y: 0.5})
-	require.Error(t, err)
+	assert.Equal(t, []string{"b"}, snap.Occupancy[1].PlayerIDs)
 }
 
 // Purpose: Cover world/player lifecycle APIs and validation for common server-side failure paths.
 func TestAuthoritativeWorld_PlayerLifecycleAndValidation(t *testing.T) {
 	t.Parallel()
 
-	_, err := NewAuthoritativeWorld(nil, AuthoritativeWorldConfig{})
+	_, err := NewAuthoritativeWorld("bad", 0, 1, 1, false, AuthoritativeWorldConfig{})
 	require.Error(t, err)
 
-	g := mustGridFromASCII(t, []string{"...."})
-	w, err := NewAuthoritativeWorld(g, AuthoritativeWorldConfig{
-		DefaultSpeed:  1,
-		DefaultRadius: 0.1,
-	})
-	require.NoError(t, err)
+	w := newWorldFromASCII(t, []string{"...."})
 
-	_, err = w.AddPlayer("", Vec2{X: 0.5, Y: 0.5})
+	_, err = w.AddPlayer("")
 	require.Error(t, err)
 
-	p, err := w.AddPlayerAtTile("p1", TilePos{X: 2, Y: 0})
+	p, err := w.AddPlayer("p1")
 	require.NoError(t, err)
-	assert.Equal(t, TilePos{X: 2, Y: 0}, p.Tile)
-	assert.InDelta(t, 2.5, p.Pos.X, 1e-9)
+	assert.True(t, w.Grid().IsWalkable(p.Tile))
 
-	_, err = w.AddPlayer("p1", Vec2{X: 1.5, Y: 0.5})
+	_, err = w.AddPlayer("p1")
 	require.Error(t, err)
 
 	err = w.SetPlayerInput("missing", InUp)
 	require.Error(t, err)
 
-	err = w.SetPlayerMovementParams("missing", 2, 0.2)
-	require.Error(t, err)
-	err = w.SetPlayerMovementParams("p1", 0, 0.2)
-	require.Error(t, err)
-	err = w.SetPlayerMovementParams("p1", 2, -0.1)
-	require.Error(t, err)
-	err = w.SetPlayerMovementParams("p1", 2, 0.2)
-	require.NoError(t, err)
-
 	got, ok := w.GetPlayer("p1")
 	require.True(t, ok)
-	assert.Equal(t, 2.0, got.Speed)
-	assert.Equal(t, 0.2, got.Radius)
+	assert.Equal(t, p.Tile, got.Tile)
 
 	assert.False(t, w.RemovePlayer("missing"))
 	assert.True(t, w.RemovePlayer("p1"))
@@ -191,20 +138,14 @@ func TestAuthoritativeWorld_PlayerLifecycleAndValidation(t *testing.T) {
 func TestAuthoritativeWorld_TickNegativeDTClampsAndOrders(t *testing.T) {
 	t.Parallel()
 
-	g := mustGridFromASCII(t, []string{
+	w := newWorldFromASCII(t, []string{
 		"..",
 		"..",
 	})
-	w, err := NewAuthoritativeWorld(g, AuthoritativeWorldConfig{
-		DefaultSpeed:  1,
-		DefaultRadius: 0.1,
-	})
-	require.NoError(t, err)
 
-	_, err = w.AddPlayer("b", Vec2{X: 1.5, Y: 0.5}) // tile (1,0)
-	require.NoError(t, err)
-	_, err = w.AddPlayer("a", Vec2{X: 0.5, Y: 1.5}) // tile (0,1)
-	require.NoError(t, err)
+	addPlayerAtTile(t, w, "b", TilePos{X: 1, Y: 0})
+	addPlayerAtTile(t, w, "a", TilePos{X: 0, Y: 1})
+
 	require.NoError(t, w.SetPlayerInput("a", InUp|InRight))
 	require.NoError(t, w.SetPlayerInput("b", InLeft))
 
@@ -229,21 +170,88 @@ func TestAuthoritativeWorld_TickNegativeDTClampsAndOrders(t *testing.T) {
 	assert.Equal(t, TilePos{X: 0, Y: 1}, res.Snapshot.Occupancy[1].Tile)
 }
 
-// Purpose: Ensure spawn-time tile overlap checks reject multiple players on the same tile when enabled.
-func TestAuthoritativeWorld_PreventPlayerTileOverlapOnSpawn(t *testing.T) {
+// Purpose: Ensure connect/disconnect lifecycle updates occupancy correctly when only one spawn tile is available.
+func TestAuthoritativeWorld_ConnectDisconnect_TracksOccupancy(t *testing.T) {
 	t.Parallel()
 
-	g := mustGridFromASCII(t, []string{"...."})
-	w, err := NewAuthoritativeWorld(g, AuthoritativeWorldConfig{
-		DefaultSpeed:             1,
-		DefaultRadius:            0.1,
-		PreventPlayerTileOverlap: true,
+	w := newWorldFromASCII(t, []string{
+		"###",
+		"#S#",
+		"###",
 	})
+
+	p, err := w.ConnectPlayer("p1")
+	require.NoError(t, err)
+	assert.Equal(t, TilePos{X: 1, Y: 1}, p.Tile)
+
+	_, err = w.ConnectPlayer("p1")
+	require.Error(t, err)
+
+	snap := w.Snapshot()
+	require.Len(t, snap.Players, 1)
+	require.Len(t, snap.Occupancy, 1)
+	assert.Equal(t, []string{"p1"}, snap.Occupancy[0].PlayerIDs)
+
+	assert.True(t, w.DisconnectPlayer("p1"))
+	assert.False(t, w.DisconnectPlayer("p1"))
+
+	_, ok := w.GetPlayer("p1")
+	assert.False(t, ok)
+	after := w.Snapshot()
+	assert.Empty(t, after.Players)
+	assert.Empty(t, after.Occupancy)
+}
+
+// Purpose: Ensure add/connect chooses random walkable tiles instead of fixed map spawn metadata.
+func TestAuthoritativeWorld_ConnectPlayer_UsesRandomWalkableSpawn(t *testing.T) {
+	t.Parallel()
+
+	w := newWorldFromASCII(t, []string{"S..."})
+
+	// Seeded RNG gives deterministic non-zero index here.
+	w.rng = rand.New(rand.NewSource(0))
+
+	p, err := w.ConnectPlayer("p1")
+	require.NoError(t, err)
+	assert.Equal(t, TilePos{X: 2, Y: 0}, p.Tile)
+}
+
+// Purpose: Ensure connect uses the only available walkable tile when choices are constrained.
+func TestAuthoritativeWorld_ConnectPlayer_UsesOnlyWalkableTileWhenConstrained(t *testing.T) {
+	t.Parallel()
+
+	w := newWorldFromASCII(t, []string{
+		"#.",
+		"##",
+	})
+
+	p, err := w.ConnectPlayer("p1")
+	require.NoError(t, err)
+	assert.Equal(t, TilePos{X: 1, Y: 0}, p.Tile)
+}
+
+// Purpose: Ensure connect fails when every walkable tile is already occupied.
+func TestAuthoritativeWorld_ConnectPlayer_FailsWhenNoFreeWalkableSpawn(t *testing.T) {
+	t.Parallel()
+
+	w := newWorldFromASCII(t, []string{"."})
+
+	_, err := w.ConnectPlayer("p1")
 	require.NoError(t, err)
 
-	_, err = w.AddPlayer("a", Vec2{X: 0.5, Y: 0.5})
-	require.NoError(t, err)
-	_, err = w.AddPlayer("b", Vec2{X: 0.6, Y: 0.5}) // same tile as "a"
+	_, err = w.ConnectPlayer("p2")
+	require.Error(t, err)
+}
+
+// Purpose: Ensure connect fails when no walkable spawn exists.
+func TestAuthoritativeWorld_ConnectPlayer_FailsWithoutWalkableSpawn(t *testing.T) {
+	t.Parallel()
+
+	w := newWorldFromASCII(t, []string{
+		"##",
+		"##",
+	})
+	_, err := w.ConnectPlayer("p1")
 	require.Error(t, err)
 }
 
@@ -251,12 +259,7 @@ func TestAuthoritativeWorld_PreventPlayerTileOverlapOnSpawn(t *testing.T) {
 func TestAuthoritativeWorld_Run_NonPositiveIntervalReturnsClosedChannel(t *testing.T) {
 	t.Parallel()
 
-	g := mustGridFromASCII(t, []string{"."})
-	w, err := NewAuthoritativeWorld(g, AuthoritativeWorldConfig{
-		DefaultSpeed:  1,
-		DefaultRadius: 0.1,
-	})
-	require.NoError(t, err)
+	w := newWorldFromASCII(t, []string{"."})
 
 	ch := w.Run(context.Background(), 0)
 	_, ok := <-ch
@@ -273,4 +276,48 @@ func findTickUpdate(t *testing.T, updates []PlayerTickUpdate, id string) PlayerT
 	}
 	t.Fatalf("missing update for player %q", id)
 	return PlayerTickUpdate{}
+}
+
+func newWorldFromASCII(t *testing.T, rows []string) *AuthoritativeWorld {
+	t.Helper()
+	require.NotEmpty(t, rows)
+
+	width := len(rows[0])
+	for i := 1; i < len(rows); i++ {
+		require.Equal(t, width, len(rows[i]), "inconsistent row width at row %d", i)
+	}
+
+	w, err := NewAuthoritativeWorld("test", width, len(rows), 1, false, AuthoritativeWorldConfig{})
+	require.NoError(t, err)
+
+	grid := w.Grid()
+	for y := 0; y < len(rows); y++ {
+		for x := 0; x < width; x++ {
+			tile := TilePos{X: x, Y: y}
+			i := y*width + x
+			switch rows[y][x] {
+			case '.', 'S':
+				grid.SetWalkable(tile, true)
+				w.stationary.Tiles[i] = TilePath
+			case '#':
+				grid.SetWalkable(tile, false)
+				w.stationary.Tiles[i] = TileWall
+			default:
+				t.Fatalf("unsupported test char %q at (%d,%d)", rows[y][x], x, y)
+			}
+		}
+	}
+	return w
+}
+
+func addPlayerAtTile(t *testing.T, w *AuthoritativeWorld, id string, tile TilePos) PlayerState {
+	t.Helper()
+
+	w.mu.Lock()
+	defer w.mu.Unlock()
+
+	require.True(t, w.stationary.Grid.IsWalkable(tile), "tile must be walkable for test setup")
+	state, err := w.dynamic.AddPlayer(id, w.stationary.Grid.TileCenter(tile), w.tileOfLocked)
+	require.NoError(t, err)
+	return state
 }

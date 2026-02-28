@@ -1,7 +1,6 @@
 package gamemap
 
 import (
-	"math"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -33,20 +32,7 @@ func TestNewGridValidationAndDefaults(t *testing.T) {
 	}
 }
 
-// Purpose: Ensure movement intent normalization keeps diagonal speed constant and opposite inputs cancel out.
-func TestInputMaskDirVec_NormalizesAndCancels(t *testing.T) {
-	t.Parallel()
-
-	diag := (InUp | InRight).DirVec()
-	assert.InDelta(t, 1/math.Sqrt2, diag.X, 1e-9)
-	assert.InDelta(t, -1/math.Sqrt2, diag.Y, 1e-9)
-	assert.InDelta(t, 1.0, diag.Len(), 1e-9)
-
-	cancel := (InLeft | InRight | InUp | InDown).DirVec()
-	assert.Equal(t, Vec2{}, cancel)
-}
-
-// Purpose: Cover basic walkability APIs plus world-to-tile conversion edge behavior.
+// Purpose: Cover walkability APIs plus world-to-tile conversion edge behavior.
 func TestGridWalkabilityOpsAndWorldToTile(t *testing.T) {
 	t.Parallel()
 
@@ -73,158 +59,62 @@ func TestGridWalkabilityOpsAndWorldToTile(t *testing.T) {
 	assert.Equal(t, TilePos{X: -1, Y: -1}, g.WorldToTile(Vec2{X: -0.01, Y: -0.01}))
 }
 
-// Purpose: Verify nearest-walkable lookup returns the closest tile and respects search radius limits.
-func TestNearestWalkable_FindsClosestAndRespectsRadius(t *testing.T) {
+// Purpose: Ensure TileCenter returns the center point of the tile in world coordinates.
+func TestGridTileCenter(t *testing.T) {
 	t.Parallel()
 
-	g := mustGridFromASCII(t, []string{
-		"#####",
-		"##.##",
-		"#####",
-	})
+	g, err := NewGrid(3, 3, 32, true)
+	require.NoError(t, err)
 
-	start := TilePos{X: 1, Y: 1} // blocked
-	_, ok := g.NearestWalkable(start, 0)
-	assert.False(t, ok)
-
-	tile, ok := g.NearestWalkable(start, 1)
-	require.True(t, ok)
-	assert.Equal(t, TilePos{X: 2, Y: 1}, tile)
-
-	same, ok := g.NearestWalkable(TilePos{X: 2, Y: 1}, 0)
-	require.True(t, ok)
-	assert.Equal(t, TilePos{X: 2, Y: 1}, same)
+	center := g.TileCenter(TilePos{X: 2, Y: 1})
+	assert.Equal(t, Vec2{X: 80, Y: 48}, center)
 }
 
-// Purpose: Confirm circle collision detects blocked tiles and treats map edges as solid.
-func TestCollidesCircle_BlockedTileAndOutOfBounds(t *testing.T) {
+// Purpose: Verify one-tile movement succeeds on walkable tiles and reports blocked terrain.
+func TestGridMoveTile(t *testing.T) {
 	t.Parallel()
 
 	g := mustGridFromASCII(t, []string{
-		".....",
-		"..#..",
-		".....",
+		"...",
+		".#.",
+		"...",
 	})
 
-	assert.False(t, g.CollidesCircle(Vec2{X: 0.5, Y: 0.5}, 0.2))
-	assert.True(t, g.CollidesCircle(Vec2{X: 2.5, Y: 1.5}, 0.2))
-	assert.True(t, g.CollidesCircle(Vec2{X: 0.1, Y: 0.5}, 0.2)) // overlaps x < 0
-}
-
-// Purpose: Pin inclusive collision semantics when a circle exactly touches a blocked tile boundary.
-func TestCollidesCircle_TangentContactCountsAsCollision(t *testing.T) {
-	t.Parallel()
-
-	g := mustGridFromASCII(t, []string{
-		"..",
-		".#",
-		"..",
-	})
-	assert.True(t, g.CollidesCircle(Vec2{X: 0.5, Y: 1.5}, 0.5))
-}
-
-// Purpose: Verify X-then-Y resolution produces wall sliding instead of hard stopping on diagonals.
-func TestMoveWithCollision_WallSlide(t *testing.T) {
-	t.Parallel()
-
-	g := mustGridFromASCII(t, []string{
-		".....",
-		".#...",
-		".#...",
-		".#...",
-		".....",
-	})
-
-	start := Vec2{X: 0.79, Y: 1.5}
-	newPos, hit := g.MoveWithCollision(start, Vec2{X: 0.5, Y: 0.5}, 0.2)
-
+	to, moved, hit := g.MoveTile(TilePos{X: 0, Y: 1}, InRight)
+	assert.Equal(t, TilePos{X: 0, Y: 1}, to)
+	assert.False(t, moved)
 	assert.True(t, hit)
-	assert.InDelta(t, start.X, newPos.X, 1e-9)
-	assert.Greater(t, newPos.Y, start.Y)
-}
 
-// Purpose: Ensure movement substepping prevents tunneling through a blocked tile on large deltas.
-func TestMoveWithCollision_SubstepsPreventTunneling(t *testing.T) {
-	t.Parallel()
-
-	g := mustGridFromASCII(t, []string{
-		"..#..",
-	})
-
-	newPos, hit := g.MoveWithCollision(Vec2{X: 0.5, Y: 0.5}, Vec2{X: 3.0, Y: 0}, 0.2)
-
+	to, moved, hit = g.MoveTile(TilePos{X: 0, Y: 0}, InUp)
+	assert.Equal(t, TilePos{X: 0, Y: 0}, to)
+	assert.False(t, moved)
 	assert.True(t, hit)
-	assert.InDelta(t, 1.75, newPos.X, 1e-9)
-	assert.InDelta(t, 0.5, newPos.Y, 1e-9)
-}
 
-// Purpose: Validate `Step` returns terrain-hit and tile-entry signals for both free and blocked movement.
-func TestStep_ReportsTileEntryAndHits(t *testing.T) {
-	t.Parallel()
-
-	openGrid := mustGridFromASCII(t, []string{"...."})
-	newPos, enteredNewTile, hit := openGrid.Step(
-		Vec2{X: 0.5, Y: 0.5},
-		InRight,
-		1.0,
-		0.7,
-		0.1,
-	)
-
-	assert.False(t, hit)
-	assert.True(t, enteredNewTile)
-	assert.Greater(t, newPos.X, 1.0)
-
-	wallGrid := mustGridFromASCII(t, []string{".#.."})
-	newPos, enteredNewTile, hit = wallGrid.Step(
-		Vec2{X: 0.5, Y: 0.5},
-		InRight,
-		1.0,
-		1.0,
-		0.2,
-	)
-
-	assert.True(t, hit)
-	assert.False(t, enteredNewTile)
-	assert.Less(t, newPos.X, 1.0)
-}
-
-// Purpose: Ensure no input produces a stable position with no collision or tile-crossing side effects.
-func TestStep_NoInput_NoMovement(t *testing.T) {
-	t.Parallel()
-
-	g := mustGridFromASCII(t, []string{"...."})
-	start := Vec2{X: 1.25, Y: 0.5}
-
-	newPos, enteredNewTile, hit := g.Step(start, 0, 5.0, 1.0, 0.1)
-	assert.Equal(t, start, newPos)
-	assert.False(t, enteredNewTile)
+	to, moved, hit = g.MoveTile(TilePos{X: 0, Y: 0}, InRight)
+	assert.Equal(t, TilePos{X: 1, Y: 0}, to)
+	assert.True(t, moved)
 	assert.False(t, hit)
 }
 
-// Purpose: Show multiple players can be simulated against the same static grid without mutating terrain data.
-func TestStep_MultiplePlayersUseSharedGridIndependently(t *testing.T) {
+// Purpose: Pin input-cancel and diagonal-step semantics for discrete movement.
+func TestGridMoveTile_InputSemantics(t *testing.T) {
 	t.Parallel()
 
 	g := mustGridFromASCII(t, []string{
-		"......",
-		".####.",
-		"......",
+		"...",
+		"...",
+		"...",
 	})
 
-	aPos, aEntered, aHit := g.Step(Vec2{X: 0.5, Y: 0.5}, InRight, 1.0, 0.6, 0.1)
-	bPos, bEntered, bHit := g.Step(Vec2{X: 5.5, Y: 2.5}, InLeft, 1.0, 0.6, 0.1)
+	to, moved, hit := g.MoveTile(TilePos{X: 1, Y: 1}, InLeft|InRight)
+	assert.Equal(t, TilePos{X: 1, Y: 1}, to)
+	assert.False(t, moved)
+	assert.False(t, hit)
 
-	assert.False(t, aHit)
-	assert.False(t, bHit)
-	assert.True(t, aEntered)
-	assert.True(t, bEntered)
-	assert.Greater(t, aPos.X, 1.0)
-	assert.Less(t, bPos.X, 5.0)
-
-	// Shared terrain data should remain unchanged after independent player movement.
-	assert.False(t, g.IsWalkable(TilePos{X: 1, Y: 1}))
-	assert.False(t, g.IsWalkable(TilePos{X: 4, Y: 1}))
+	to, moved, hit = g.MoveTile(TilePos{X: 1, Y: 1}, InUp|InRight)
+	assert.Equal(t, TilePos{X: 2, Y: 0}, to)
+	assert.True(t, moved)
+	assert.False(t, hit)
 }
 
 // Purpose: Verify ASCII debug builder parses walkability and rejects malformed input.
