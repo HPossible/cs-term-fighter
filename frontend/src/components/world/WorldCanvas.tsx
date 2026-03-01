@@ -11,8 +11,6 @@ type WorldCanvasProps = {
 }
 
 const PLAYER_RADIUS_RATIO = 0.28
-const VIEWPORT_TILES_W = 30
-const VIEWPORT_TILES_H = 20
 
 export function WorldCanvas({
   world,
@@ -24,6 +22,7 @@ export function WorldCanvas({
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const cameraRef = useRef({ x: 0, y: 0 })
   const animationFrameRef = useRef(0)
+  const [viewportSize, setViewportSize] = useState({ width: 0, height: 0 })
   const [hoveredPlayerId, setHoveredPlayerId] = useState<string | null>(null)
 
   const toWorldCoordinates = (clientX: number, clientY: number): { x: number; y: number } | null => {
@@ -46,6 +45,33 @@ export function WorldCanvas({
     if (!canvas) {
       return
     }
+    const container = canvas.parentElement
+    if (!container) {
+      return
+    }
+
+    const updateViewport = () => {
+      const rect = container.getBoundingClientRect()
+      setViewportSize({
+        width: Math.max(320, Math.floor(rect.width)),
+        height: Math.max(280, Math.floor(rect.height)),
+      })
+    }
+
+    updateViewport()
+    const observer = new ResizeObserver(updateViewport)
+    observer.observe(container)
+
+    return () => {
+      observer.disconnect()
+    }
+  }, [])
+
+  useEffect(() => {
+    const canvas = canvasRef.current
+    if (!canvas) {
+      return
+    }
 
     const ctx = canvas.getContext('2d')
     if (!ctx) {
@@ -55,8 +81,11 @@ export function WorldCanvas({
 
     const worldWidthPx = world.width * world.tileSize
     const worldHeightPx = world.height * world.tileSize
-    const viewportWidthPx = VIEWPORT_TILES_W * world.tileSize
-    const viewportHeightPx = VIEWPORT_TILES_H * world.tileSize
+    const viewportWidthPx = viewportSize.width
+    const viewportHeightPx = viewportSize.height
+    if (viewportWidthPx <= 0 || viewportHeightPx <= 0) {
+      return
+    }
     canvas.width = viewportWidthPx
     canvas.height = viewportHeightPx
     const terrainByTile = new Map(terrain.map((tile) => [`${tile.x},${tile.y}`, tile.type]))
@@ -127,6 +156,7 @@ export function WorldCanvas({
         if (tile.type === 'flower') baseColor = '#4d8f3f'
         if (tile.type === 'rock') baseColor = '#4d8f3f'
         if (tile.type === 'water') baseColor = '#2f7ebf'
+        if (tile.type === 'bridge') baseColor = '#9a6b37'
 
         ctx.fillStyle = baseColor
         ctx.fillRect(screenX, screenY, world.tileSize, world.tileSize)
@@ -174,6 +204,16 @@ export function WorldCanvas({
           ctx.fillRect(screenX + 4, screenY + 8, world.tileSize - 8, 2)
           ctx.fillRect(screenX + 6, screenY + 14, world.tileSize - 12, 2)
           ctx.fillRect(screenX + 5, screenY + 20, world.tileSize - 10, 1)
+        } else if (tile.type === 'bridge') {
+          ctx.fillStyle = '#7b4f25'
+          ctx.fillRect(screenX + 3, screenY + 6, world.tileSize - 6, world.tileSize - 12)
+          ctx.fillStyle = '#b8854d'
+          ctx.fillRect(screenX + 4, screenY + 8, world.tileSize - 8, 2)
+          ctx.fillRect(screenX + 4, screenY + 13, world.tileSize - 8, 2)
+          ctx.fillRect(screenX + 4, screenY + 18, world.tileSize - 8, 2)
+          ctx.fillStyle = '#5f3b1a'
+          ctx.fillRect(screenX + 2, screenY + 5, 2, world.tileSize - 10)
+          ctx.fillRect(screenX + world.tileSize - 4, screenY + 5, 2, world.tileSize - 10)
         }
       }
 
@@ -211,46 +251,84 @@ export function WorldCanvas({
           continue
         }
         const radius = world.tileSize * PLAYER_RADIUS_RATIO
-        const spriteW = Math.max(8, Math.floor(radius * 1.9))
-        const spriteH = Math.max(10, Math.floor(radius * 2.2))
-        const spriteX = Math.round(centerX - spriteW / 2)
-        const spriteY = Math.round(centerY - spriteH / 2)
+        const spriteSize = Math.max(10, Math.floor(radius * 2.2))
+        const spriteX = Math.round(centerX - spriteSize / 2)
+        const spriteY = Math.round(centerY - spriteSize / 2)
         const tileType = terrainByTile.get(`${Math.floor(drawPosition.x)},${Math.floor(drawPosition.y)}`)
         const inTallGrass = tileType === 'tall_grass'
-        const bodyHeight = inTallGrass ? Math.floor(spriteH * 0.72) : spriteH
+        const bodyHeight = inTallGrass ? Math.floor(spriteSize * 0.72) : spriteSize
 
-        ctx.fillStyle = 'rgba(12, 24, 16, 0.45)'
-        ctx.fillRect(spriteX + 1, spriteY + bodyHeight - 1, spriteW - 2, 3)
-        ctx.fillStyle = '#f8fafc'
-        ctx.fillRect(spriteX - 1, spriteY - 1, spriteW + 2, bodyHeight + 2)
-        ctx.fillStyle = player.color
-        ctx.fillRect(spriteX, spriteY, spriteW, bodyHeight)
-        ctx.fillStyle = 'rgba(255,255,255,0.22)'
-        ctx.fillRect(spriteX + 1, spriteY + 1, spriteW - 2, 2)
-        ctx.fillStyle = 'rgba(0,0,0,0.25)'
-        ctx.fillRect(spriteX + 1, spriteY + bodyHeight - 3, spriteW - 2, 2)
+        if (player.isSelf) {
+          const px = Math.max(2, Math.floor(world.tileSize * 0.12))
+          const cx = Math.round(centerX)
+          const cy = Math.round(centerY)
+          const starOffsets: Array<[number, number]> = [
+            [0, -3],
+            [-1, -2],
+            [1, -2],
+            [-3, -1],
+            [-2, -1],
+            [-1, -1],
+            [0, -1],
+            [1, -1],
+            [2, -1],
+            [3, -1],
+            [-2, 0],
+            [-1, 0],
+            [0, 0],
+            [1, 0],
+            [2, 0],
+            [-1, 1],
+            [0, 1],
+            [1, 1],
+            [-2, 2],
+            [2, 2],
+            [0, 2],
+            [0, 3],
+          ]
+
+          ctx.fillStyle = 'rgba(12, 24, 16, 0.45)'
+          ctx.fillRect(cx - px * 2, cy + px * 2, px * 4, px)
+          ctx.fillStyle = '#fff7c0'
+          for (const [dx, dy] of starOffsets) {
+            ctx.fillRect(cx + dx * px - Math.floor(px / 2), cy + dy * px - Math.floor(px / 2), px, px)
+          }
+          ctx.fillStyle = '#f6c444'
+          ctx.fillRect(cx - Math.floor(px / 2), cy - Math.floor(px / 2), px, px)
+        } else {
+          ctx.fillStyle = 'rgba(12, 24, 16, 0.45)'
+          ctx.fillRect(spriteX + 1, spriteY + bodyHeight - 1, spriteSize - 2, 3)
+          ctx.fillStyle = '#f8fafc'
+          ctx.fillRect(spriteX - 1, spriteY - 1, spriteSize + 2, bodyHeight + 2)
+          ctx.fillStyle = player.color
+          ctx.fillRect(spriteX, spriteY, spriteSize, bodyHeight)
+          ctx.fillStyle = 'rgba(255,255,255,0.22)'
+          ctx.fillRect(spriteX + 1, spriteY + 1, spriteSize - 2, 2)
+          ctx.fillStyle = 'rgba(0,0,0,0.25)'
+          ctx.fillRect(spriteX + 1, spriteY + bodyHeight - 3, spriteSize - 2, 2)
+        }
 
         if (player.isSelf) {
           ctx.strokeStyle = '#38bdf8'
           ctx.lineWidth = 2
-          ctx.strokeRect(spriteX - 4, spriteY - 4, spriteW + 8, bodyHeight + 8)
+          ctx.strokeRect(spriteX - 5, spriteY - 5, spriteSize + 10, bodyHeight + 10)
         }
 
         if (hoveredPlayerId === player.id) {
           ctx.strokeStyle = '#ffffff'
           ctx.lineWidth = 1.5
-          ctx.strokeRect(spriteX - 5, spriteY - 5, spriteW + 10, bodyHeight + 10)
+          ctx.strokeRect(spriteX - 5, spriteY - 5, spriteSize + 10, bodyHeight + 10)
         }
 
         const isSelected = selectedPlayerId === player.id
         if (isSelected) {
           ctx.strokeStyle = '#f59e0b'
           ctx.lineWidth = 2.5
-          ctx.strokeRect(spriteX - 6, spriteY - 6, spriteW + 12, bodyHeight + 12)
+          ctx.strokeRect(spriteX - 6, spriteY - 6, spriteSize + 12, bodyHeight + 12)
         }
 
         const label = player.isSelf ? 'You' : player.username
-        ctx.font = '12px Trebuchet MS, sans-serif'
+        ctx.font = '12px "Press Start 2P", "VT323", "Lucida Console", monospace'
         const labelWidth = ctx.measureText(label).width
         const boxWidth = labelWidth + 10
         const boxHeight = 16
@@ -276,7 +354,7 @@ export function WorldCanvas({
     return () => {
       window.cancelAnimationFrame(animationFrameRef.current)
     }
-  }, [hoveredPlayerId, players, selectedPlayerId, terrain, world])
+  }, [hoveredPlayerId, players, selectedPlayerId, terrain, viewportSize, world])
 
   const findNearestPlayer = (clientX: number, clientY: number): WorldPlayer | null => {
     const worldPoint = toWorldCoordinates(clientX, clientY)
