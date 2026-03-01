@@ -13,8 +13,8 @@ import (
 type AuthoritativeWorldConfig struct{}
 
 func (c AuthoritativeWorldConfig) normalize(m *StationaryMap) (AuthoritativeWorldConfig, error) {
-	if m == nil || m.Grid == nil {
-		return c, errors.New("world: nil grid")
+	if m == nil || m.W <= 0 || m.H <= 0 {
+		return c, errors.New("world: nil map")
 	}
 	return c, nil
 }
@@ -50,14 +50,19 @@ type AuthoritativeWorld struct {
 }
 
 // NewAuthoritativeWorld constructs a world in one call by creating
-// StationaryMap -> Grid internally.
+// a StationaryMap internally.
 func NewAuthoritativeWorld(name string, width, height int, tileSize float64, defaultWalkable bool, cfg AuthoritativeWorldConfig) (*AuthoritativeWorld, error) {
-	sm, err := NewStationaryMap(name, width, height, tileSize, defaultWalkable)
+	sm, err := NewStationaryMapFromDimensions(name, width, height, tileSize, defaultWalkable)
 	if err != nil {
 		return nil, err
 	}
 
-	cfg, err = cfg.normalize(sm)
+	return NewAuthoritativeWorldFromStationaryMap(sm, cfg)
+}
+
+// NewAuthoritativeWorldFromStationaryMap constructs a world around an existing stationary map.
+func NewAuthoritativeWorldFromStationaryMap(sm *StationaryMap, cfg AuthoritativeWorldConfig) (*AuthoritativeWorld, error) {
+	cfg, err := cfg.normalize(sm)
 	if err != nil {
 		return nil, err
 	}
@@ -75,10 +80,10 @@ func (w *AuthoritativeWorld) StationaryMap() *StationaryMap {
 	return w.stationary
 }
 
-func (w *AuthoritativeWorld) Grid() *Grid {
+func (w *AuthoritativeWorld) Grid() *StationaryMap {
 	w.mu.RLock()
 	defer w.mu.RUnlock()
-	return w.stationary.Grid
+	return w.stationary
 }
 
 func (w *AuthoritativeWorld) TickCount() uint64 {
@@ -196,11 +201,11 @@ func (w *AuthoritativeWorld) Run(ctx context.Context, tickInterval time.Duration
 }
 
 func (w *AuthoritativeWorld) randomSpawnLocked() (Vec2, error) {
-	candidates := make([]TilePos, 0, w.stationary.Grid.W*w.stationary.Grid.H)
-	for y := 0; y < w.stationary.Grid.H; y++ {
-		for x := 0; x < w.stationary.Grid.W; x++ {
+	candidates := make([]TilePos, 0, w.stationary.W*w.stationary.H)
+	for y := 0; y < w.stationary.H; y++ {
+		for x := 0; x < w.stationary.W; x++ {
 			tile := TilePos{X: x, Y: y}
-			if !w.stationary.Grid.IsWalkable(tile) {
+			if !w.stationary.IsWalkable(tile) {
 				continue
 			}
 			if _, occupied := w.dynamic.occupancy[tile]; occupied {
@@ -215,11 +220,11 @@ func (w *AuthoritativeWorld) randomSpawnLocked() (Vec2, error) {
 	}
 
 	tile := candidates[w.rng.Intn(len(candidates))]
-	return w.stationary.Grid.TileCenter(tile), nil
+	return w.stationary.TileCenter(tile), nil
 }
 
 func (w *AuthoritativeWorld) tileOfLocked(pos Vec2) TilePos {
-	return w.stationary.Grid.WorldToTile(pos)
+	return w.stationary.WorldToTile(pos)
 }
 
 func (w *AuthoritativeWorld) stepDiscreteLocked(pos Vec2, input InputMask, dt float64) (Vec2, bool, bool) {
@@ -227,10 +232,10 @@ func (w *AuthoritativeWorld) stepDiscreteLocked(pos Vec2, input InputMask, dt fl
 		return pos, false, false
 	}
 
-	fromTile := w.stationary.Grid.WorldToTile(pos)
-	toTile, moved, hit := w.stationary.Grid.MoveTile(fromTile, input)
+	fromTile := w.stationary.WorldToTile(pos)
+	toTile, moved, hit := w.stationary.MoveTile(fromTile, input)
 	if !moved {
 		return pos, false, hit
 	}
-	return w.stationary.Grid.TileCenter(toTile), true, false
+	return w.stationary.TileCenter(toTile), true, false
 }

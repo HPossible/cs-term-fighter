@@ -274,3 +274,4 @@ func (m *DynamicMap) sortedPlayerIDs() []string {
 	sort.Strings(ids)
 	return ids
 }
+

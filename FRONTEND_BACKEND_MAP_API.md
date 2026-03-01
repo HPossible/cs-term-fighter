@@ -24,7 +24,7 @@ Frontend should use `frontend/src/lib/worldSocketApi.ts`.
 3. Call `connect()`.
 4. On `open` event, call `addPlayer(...)` once.
 5. Collect keyboard state continuously.
-6. Every fixed interval (recommended: same as server tick, default `50ms`), call `sendInput(currentInputState)`.
+6. Every fixed interval (recommended: same as server tick, default `120ms`), call `sendInput(currentInputState)`.
 7. On each `world_tick`, update local render state from `snapshot` and rerender.
 8. On unmount/leave, stop interval, unbind keyboard, call `disconnect()`.
 
@@ -94,7 +94,9 @@ On each `world_tick` event:
 
 1. Read `snapshot.players` for authoritative positions.
 2. Read `snapshot.occupancy` for tile occupancy overlays/interactions.
-3. Use `map` payload (`width`, `height`, `tileSize`, `walkable`) to render terrain grid.
+3. Use `map` payload (`width`, `height`, `tileSize`, `walkable`, `rows`, `text`) to render terrain grid.
+   - `rows` are ASCII map rows using backend tile symbols (`#`, `.`, `G`, `~`, `H`, `D`, `S`).
+   - `text` is the full `map.txt`-formatted payload (width/height/tileSize + rows).
 4. Treat server state as source of truth; client prediction is optional.
 
 ## 7) Environment variables
@@ -106,4 +108,4 @@ Frontend (`frontend/.env.example`):
 
 World server (`world-server/.env.example`):
 
-- `WORLD_TICK_MS` (default `50`)
+- `WORLD_TICK_MS` (default `120`)

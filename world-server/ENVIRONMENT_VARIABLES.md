@@ -7,5 +7,5 @@
 | `WORLD_ID` | string | `world-1` | Logical world/map instance ID |
 | `WORLD_WIDTH` | int | `100` | Grid/map width |
 | `WORLD_HEIGHT` | int | `100` | Grid/map height |
-| `WORLD_TICK_MS` | int | `50` | Server tick interval in milliseconds (e.g. 50ms = 20 ticks/sec) |
-
+| `WORLD_MAP_FILE` | string | `assets/map.txt` | Optional ASCII map file path (width/height ignored when provided) |
+| `WORLD_TICK_MS` | int | `120` | Server tick interval in milliseconds (e.g. 120ms = ~8.3 ticks/sec) |

@@ -10,6 +10,7 @@ FROM alpine:3.20
 RUN apk --no-cache add ca-certificates tzdata
 WORKDIR /app
 COPY --from=build /app/world-server-bin ./world-server
+COPY --from=build /app/assets ./assets
 
 EXPOSE 8080
 CMD ["./world-server"]

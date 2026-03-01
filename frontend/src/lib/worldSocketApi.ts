@@ -21,6 +21,8 @@ export type WorldMapState = {
   height: number
   tileSize: number
   walkable: boolean[]
+  rows?: string[]
+  text?: string
 }
 
 export type SnapshotPlayer = {
@@ -74,7 +76,14 @@ type RawSnapshot = {
   Players: RawPlayerState[]
   Occupancy: RawTileOccupancy[]
 }
-type RawMapState = { width: number; height: number; tileSize: number; walkable: boolean[] }
+type RawMapState = {
+  width: number
+  height: number
+  tileSize: number
+  walkable: boolean[]
+  rows?: string[]
+  text?: string
+}
 
 const EMPTY_INPUT: MovementInput = {
   up: false,
@@ -323,11 +332,21 @@ function mapFromRaw(value: unknown): WorldMapState | undefined {
     return undefined
   }
 
+  const rows =
+    Array.isArray(raw.rows) &&
+    raw.rows.length === raw.height &&
+    raw.rows.every((entry): entry is string => typeof entry === 'string' && entry.length === raw.width)
+      ? raw.rows
+      : undefined
+  const text = typeof raw.text === 'string' ? raw.text : undefined
+
   return {
     width: raw.width,
     height: raw.height,
     tileSize: raw.tileSize,
     walkable: raw.walkable.map((entry) => Boolean(entry)),
+    rows,
+    text,
   }
 }
 

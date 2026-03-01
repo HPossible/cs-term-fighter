@@ -1,14 +1,25 @@
-// Stationary map is the static terrain that persists.
-// Stationary map includes:
-// 1. Grid
-// 2. Tile kinds
-// 3. Encounter tables
-
 package gamemap
 
 import (
 	"errors"
 	"fmt"
+	"math"
+	"os"
+	"strconv"
+	"strings"
+)
+
+// TilePos is a grid coordinate (tile space).
+type TilePos struct{ X, Y int }
+
+// InputMask is the input intent the client sends (WASD pressed state).
+type InputMask uint8
+
+const (
+	InUp    InputMask = 1
+	InDown  InputMask = 2
+	InLeft  InputMask = 4
+	InRight InputMask = 8
 )
 
 // TileKind classifies terrain at a tile coordinate.
@@ -23,88 +34,236 @@ const (
 	TileDoor                       // walkable + warp trigger
 )
 
-// Pokemons defines one species roll inside a table.
-type Pokemons struct {
-	Species            string
-	MinLevel, MaxLevel int
-	Weight             int
+func (k TileKind) IsWalkable() bool {
+	return k != TileWall && k != TileWater
 }
 
-// PokemonsTable defines encounter probability for a tile kind.
-type PokemonsTable struct {
-	ChancePerStep float64
-	Slots         []Pokemons
+func tileKindFromASCII(ch byte) (TileKind, error) {
+	switch ch {
+	case '#':
+		return TileWall, nil
+	case '.':
+		return TilePath, nil
+	case 'G':
+		return TileGrass, nil
+	case '~':
+		return TileWater, nil
+	case 'H':
+		return TileHouseFloor, nil
+	case 'D':
+		return TileDoor, nil
+	case 'S':
+		return TilePath, nil
+	default:
+		return 0, fmt.Errorf("map: unsupported char '%c'", ch)
+	}
 }
 
-// StationaryMap contains persistent terrain data (grid + tile metadata).
+// StationaryMap is the static terrain persisted by the server.
+// Tiles is indexed as Tiles[y][x].
 type StationaryMap struct {
-	Name       string
-	Grid       *Grid
-	Tiles      []TileKind
-	Encounters map[TileKind]PokemonsTable
+	Name     string       `json:"name,omitempty"`
+	W        int          `json:"width"`
+	H        int          `json:"height"`
+	TileSize float64      `json:"tileSize"`
+	Walkable []bool       `json:"walkable"`
+	Tiles    [][]TileKind `json:"-"`
 }
 
-// MapDef is kept as a compatibility alias for older call sites.
-type MapDef = StationaryMap
-
-// NewStationaryMap builds a stationary map from dimensions and default walkability.
-func NewStationaryMap(name string, width, height int, tileSize float64, defaultWalkable bool) (*StationaryMap, error) {
-	g, err := NewGrid(width, height, tileSize, defaultWalkable)
+// NewStationaryMap builds a stationary map from an ASCII map file.
+//
+// File format:
+//
+//	line 1: width (int)
+//	line 2: height (int)
+//	line 3: tile size (float)
+//	next H lines: ASCII terrain rows with width W
+func NewStationaryMap(name string, mapFilePath string) (*StationaryMap, error) {
+	parsed, err := parseASCIIMapFile(mapFilePath)
 	if err != nil {
 		return nil, err
 	}
-	return NewStationaryMapFromGrid(name, g)
+	return buildStationaryMapFromParsed(name, parsed)
 }
 
-// NewStationaryMapFromGrid wraps a bare collision grid as a stationary map.
-func NewStationaryMapFromGrid(name string, g *Grid) (*StationaryMap, error) {
-	if g == nil {
-		return nil, errors.New("map: nil grid")
+func NewStationaryMapFromDimensions(name string, width, height int, tileSize float64, defaultWalkable bool) (*StationaryMap, error) {
+	m, err := newStationaryMapDimensions(name, width, height, tileSize)
+	if err != nil {
+		return nil, err
 	}
 
-	tiles := make([]TileKind, g.W*g.H)
-	for y := 0; y < g.H; y++ {
-		for x := 0; x < g.W; x++ {
-			i := y*g.W + x
-			if g.Walkable[i] {
-				tiles[i] = TilePath
-			} else {
-				tiles[i] = TileWall
-			}
+	fillKind := TileWall
+	if defaultWalkable {
+		fillKind = TilePath
+	}
+	for y := 0; y < m.H; y++ {
+		for x := 0; x < m.W; x++ {
+			m.setTileKind(x, y, fillKind)
 		}
 	}
 
-	return &StationaryMap{
-		Name:       name,
-		Grid:       g,
-		Tiles:      tiles,
-		Encounters: map[TileKind]PokemonsTable{},
-	}, nil
+	return m, nil
 }
 
-func (m *StationaryMap) idx(x, y int) int { return y*m.Grid.W + x }
+func newStationaryMapDimensions(name string, width, height int, tileSize float64) (*StationaryMap, error) {
+	if width <= 0 || height <= 0 {
+		return nil, errors.New("map: width/height must be > 0")
+	}
+	if tileSize <= 0 {
+		return nil, errors.New("map: tileSize must be > 0")
+	}
+
+	m := &StationaryMap{
+		Name:     name,
+		W:        width,
+		H:        height,
+		TileSize: tileSize,
+		Walkable: make([]bool, width*height),
+		Tiles:    make([][]TileKind, height),
+	}
+	for y := 0; y < height; y++ {
+		m.Tiles[y] = make([]TileKind, width)
+	}
+	return m, nil
+}
+
+func (m *StationaryMap) Clone() *StationaryMap {
+	if m == nil {
+		return nil
+	}
+
+	clone := &StationaryMap{
+		Name:     m.Name,
+		W:        m.W,
+		H:        m.H,
+		TileSize: m.TileSize,
+		Walkable: append([]bool(nil), m.Walkable...),
+		Tiles:    make([][]TileKind, len(m.Tiles)),
+	}
+
+	for y := range m.Tiles {
+		clone.Tiles[y] = append([]TileKind(nil), m.Tiles[y]...)
+	}
+
+	return clone
+}
+
+func (m *StationaryMap) idx(x, y int) int { return y*m.W + x }
+
+func (m *StationaryMap) InBounds(t TilePos) bool {
+	if m == nil {
+		return false
+	}
+	return t.X >= 0 && t.X < m.W && t.Y >= 0 && t.Y < m.H
+}
+
+func (m *StationaryMap) IsWalkable(t TilePos) bool {
+	if !m.InBounds(t) {
+		return false
+	}
+	return m.Walkable[m.idx(t.X, t.Y)]
+}
+
+func (m *StationaryMap) SetWalkable(t TilePos, walkable bool) {
+	if !m.InBounds(t) {
+		return
+	}
+	m.Walkable[m.idx(t.X, t.Y)] = walkable
+	if walkable {
+		if m.Tiles[t.Y][t.X] == TileWall || m.Tiles[t.Y][t.X] == TileWater {
+			m.Tiles[t.Y][t.X] = TilePath
+		}
+		return
+	}
+	if m.Tiles[t.Y][t.X].IsWalkable() {
+		m.Tiles[t.Y][t.X] = TileWall
+	}
+}
+
+func (m *StationaryMap) Fill(walkable bool) {
+	fillKind := TileWall
+	if walkable {
+		fillKind = TilePath
+	}
+	for y := 0; y < m.H; y++ {
+		for x := 0; x < m.W; x++ {
+			m.setTileKind(x, y, fillKind)
+		}
+	}
+}
 
 func (m *StationaryMap) TileAt(t TilePos) (TileKind, bool) {
-	if m == nil || m.Grid == nil || !m.Grid.InBounds(t) {
+	if !m.InBounds(t) {
 		return 0, false
 	}
-	if len(m.Tiles) != m.Grid.W*m.Grid.H {
-		return 0, false
-	}
-	return m.Tiles[m.idx(t.X, t.Y)], true
+	return m.Tiles[t.Y][t.X], true
 }
 
-// BuildStationaryMapFromASCII builds a StationaryMap from Pokemon-style ASCII rows.
-//
-// Legend:
-//
-//	# = wall/tree (blocked)
-//	. = path (walkable)
-//	G = tall grass (walkable + encounters)
-//	~ = water (blocked)
-//	H = house floor (walkable)
-//	D = door (walkable)
-//	S = spawn marker in legacy maps (walkable, treated as path)
+func (m *StationaryMap) setTileKind(x, y int, kind TileKind) {
+	m.Tiles[y][x] = kind
+	m.Walkable[m.idx(x, y)] = kind.IsWalkable()
+}
+
+func (m *StationaryMap) WorldToTile(p Vec2) TilePos {
+	return TilePos{
+		X: int(math.Floor(p.X / m.TileSize)),
+		Y: int(math.Floor(p.Y / m.TileSize)),
+	}
+}
+
+func (m *StationaryMap) TileCenter(t TilePos) Vec2 {
+	return Vec2{
+		X: (float64(t.X) + 0.5) * m.TileSize,
+		Y: (float64(t.Y) + 0.5) * m.TileSize,
+	}
+}
+
+// MoveTile attempts to move exactly one tile using the given input.
+// Returns destination tile, whether movement occurred, and whether terrain blocked movement.
+func (m *StationaryMap) MoveTile(from TilePos, input InputMask) (to TilePos, moved bool, hit bool) {
+	dx, dy, ok := discreteTileDelta(input)
+	if !ok {
+		return from, false, false
+	}
+
+	to = TilePos{X: from.X + dx, Y: from.Y + dy}
+	if !m.IsWalkable(to) {
+		return from, false, true
+	}
+	return to, true, false
+}
+
+func discreteTileDelta(input InputMask) (dx, dy int, ok bool) {
+	left := input&InLeft != 0
+	right := input&InRight != 0
+	up := input&InUp != 0
+	down := input&InDown != 0
+
+	if left == right && up == down {
+		return 0, 0, false
+	}
+	if left != right {
+		if left {
+			dx = -1
+		} else {
+			dx = 1
+		}
+	}
+	if up != down {
+		if up {
+			dy = -1
+		} else {
+			dy = 1
+		}
+	}
+	if dx == 0 && dy == 0 {
+		return 0, 0, false
+	}
+	return dx, dy, true
+}
+
+// Map Building
+// BuildStationaryMapFromASCII builds a StationaryMap from ASCII rows.
 func BuildStationaryMapFromASCII(name string, rows []string, tileSize float64) (*StationaryMap, error) {
 	if len(rows) == 0 {
 		return nil, errors.New("map: empty ascii")
@@ -117,93 +276,101 @@ func BuildStationaryMapFromASCII(name string, rows []string, tileSize float64) (
 		}
 	}
 
-	g, err := NewGrid(w, h, tileSize, false)
+	return buildStationaryMapFromParsed(name, parsedASCIIMap{
+		W:        w,
+		H:        h,
+		TileSize: tileSize,
+		Rows:     rows,
+	})
+}
+
+type parsedASCIIMap struct {
+	W        int
+	H        int
+	TileSize float64
+	Rows     []string
+}
+
+func splitMapFileLines(raw string) []string {
+	normalized := strings.ReplaceAll(raw, "\r\n", "\n")
+	normalized = strings.ReplaceAll(normalized, "\r", "\n")
+	lines := strings.Split(normalized, "\n")
+	for len(lines) > 0 && strings.TrimSpace(lines[len(lines)-1]) == "" {
+		lines = lines[:len(lines)-1]
+	}
+	return lines
+}
+
+func parseASCIIMapFile(path string) (parsedASCIIMap, error) {
+	if strings.TrimSpace(path) == "" {
+		return parsedASCIIMap{}, errors.New("map: empty map file path")
+	}
+
+	data, err := os.ReadFile(path)
 	if err != nil {
-		return nil, err
+		return parsedASCIIMap{}, fmt.Errorf("map: read map file: %w", err)
 	}
 
-	tiles := make([]TileKind, w*h)
-	set := func(x, y int, kind TileKind, walkable bool) {
-		i := y*w + x
-		tiles[i] = kind
-		g.Walkable[i] = walkable
+	lines := splitMapFileLines(string(data))
+	if len(lines) < 3 {
+		return parsedASCIIMap{}, errors.New("map: map file must include width, height, tileSize, then rows")
 	}
 
+	w, err := strconv.Atoi(strings.TrimSpace(lines[0]))
+	if err != nil {
+		return parsedASCIIMap{}, fmt.Errorf("map: invalid width %q", lines[0])
+	}
+	h, err := strconv.Atoi(strings.TrimSpace(lines[1]))
+	if err != nil {
+		return parsedASCIIMap{}, fmt.Errorf("map: invalid height %q", lines[1])
+	}
+	tileSize, err := strconv.ParseFloat(strings.TrimSpace(lines[2]), 64)
+	if err != nil {
+		return parsedASCIIMap{}, fmt.Errorf("map: invalid tileSize %q", lines[2])
+	}
+	if len(lines) < 3+h {
+		return parsedASCIIMap{}, fmt.Errorf("map: expected %d map rows, got %d", h, len(lines)-3)
+	}
+
+	rows := make([]string, h)
 	for y := 0; y < h; y++ {
-		for x := 0; x < w; x++ {
-			switch rows[y][x] {
-			case '#':
-				set(x, y, TileWall, false)
-			case '.':
-				set(x, y, TilePath, true)
-			case 'G':
-				set(x, y, TileGrass, true)
-			case '~':
-				set(x, y, TileWater, false)
-			case 'H':
-				set(x, y, TileHouseFloor, true)
-			case 'D':
-				set(x, y, TileDoor, true)
-			case 'S':
-				set(x, y, TilePath, true)
-			default:
-				return nil, fmt.Errorf("map: unsupported char '%c' at (%d,%d)", rows[y][x], x, y)
-			}
+		row := lines[3+y]
+		if len(row) != w {
+			return parsedASCIIMap{}, fmt.Errorf("map: inconsistent row width at row %d", y)
+		}
+		rows[y] = row
+	}
+
+	for i := 3 + h; i < len(lines); i++ {
+		if strings.TrimSpace(lines[i]) != "" {
+			return parsedASCIIMap{}, fmt.Errorf("map: unexpected extra content at line %d", i+1)
 		}
 	}
 
-	return &StationaryMap{
-		Name:       name,
-		Grid:       g,
-		Tiles:      tiles,
-		Encounters: map[TileKind]PokemonsTable{},
+	return parsedASCIIMap{
+		W:        w,
+		H:        h,
+		TileSize: tileSize,
+		Rows:     rows,
 	}, nil
 }
 
-// BuildPokemonMapFromASCII is a compatibility wrapper.
-func BuildPokemonMapFromASCII(name string, rows []string, tileSize float64) (*StationaryMap, error) {
-	return BuildStationaryMapFromASCII(name, rows, tileSize)
-}
-
-// NewRoute1StationaryMap returns the sample Route 1 stationary map.
-func NewRoute1StationaryMap(tileSize float64) (*StationaryMap, error) {
-	rows := []string{
-		"################################",
-		"#..............GGGGGG..........#",
-		"#..S...........GGGGGG....~~~~..#",
-		"#..............GGGGGG....~~~~..#",
-		"#..............GGGGGG..........#",
-		"#..............GGGGGG..........#",
-		"#..................#############",
-		"#..................#HHHHHHHHHHH#",
-		"#..................#HHHHHHHHHHH#",
-		"#..................#HHHHHHHHHHH#",
-		"#..................#HHHHHHHHHHH#",
-		"####################HHHHHHHHHHH#",
-		"#..............................#",
-		"#........GGGGG........GGGGG....#",
-		"#........GGGGG........GGGGG....#",
-		"################################",
-	}
-
-	m, err := BuildStationaryMapFromASCII("route_1", rows, tileSize)
+func buildStationaryMapFromParsed(name string, parsed parsedASCIIMap) (*StationaryMap, error) {
+	m, err := newStationaryMapDimensions(name, parsed.W, parsed.H, parsed.TileSize)
 	if err != nil {
 		return nil, err
 	}
 
-	m.Encounters[TileGrass] = PokemonsTable{
-		ChancePerStep: 0.15,
-		Slots: []Pokemons{
-			{Species: "Pidgey", MinLevel: 2, MaxLevel: 4, Weight: 45},
-			{Species: "Rattata", MinLevel: 2, MaxLevel: 4, Weight: 45},
-			{Species: "Caterpie", MinLevel: 2, MaxLevel: 3, Weight: 10},
-		},
+	for y := 0; y < parsed.H; y++ {
+		row := parsed.Rows[y]
+		for x := 0; x < parsed.W; x++ {
+			kind, parseErr := tileKindFromASCII(row[x])
+			if parseErr != nil {
+				return nil, fmt.Errorf("map: unsupported char '%c' at (%d,%d)", row[x], x, y)
+			}
+			m.setTileKind(x, y, kind)
+		}
 	}
 
 	return m, nil
-}
-
-// NewRoute1 is a compatibility wrapper.
-func NewRoute1(tileSize float64) (*StationaryMap, error) {
-	return NewRoute1StationaryMap(tileSize)
 }

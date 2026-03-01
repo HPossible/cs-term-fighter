@@ -9,6 +9,7 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -28,6 +29,7 @@ type config struct {
 	width     int
 	height    int
 	tickMS    int
+	mapFile   string
 }
 
 func getEnv(key, fallback string) string {
@@ -52,7 +54,8 @@ func loadConfig() config {
 		worldID:   getEnv("WORLD_ID", "world-1"),
 		width:     mustAtoi(getEnv("WORLD_WIDTH", "100"), 100),
 		height:    mustAtoi(getEnv("WORLD_HEIGHT", "100"), 100),
-		tickMS:    mustAtoi(getEnv("WORLD_TICK_MS", "50"), 50),
+		tickMS:    mustAtoi(getEnv("WORLD_TICK_MS", "120"), 120),
+		mapFile:   strings.TrimSpace(getEnv("WORLD_MAP_FILE", "assets/map.txt")),
 	}
 }
 
@@ -94,12 +97,21 @@ func (p wsInputPayload) mask() gamemap.InputMask {
 	return in
 }
 
+type wsMapState struct {
+	Width    int      `json:"width"`
+	Height   int      `json:"height"`
+	TileSize float64  `json:"tileSize"`
+	Walkable []bool   `json:"walkable"`
+	Rows     []string `json:"rows"`
+	Text     string   `json:"text"`
+}
+
 type wsServerMessage struct {
 	Type     string                 `json:"type"`
 	Error    string                 `json:"error,omitempty"`
 	WorldID  string                 `json:"worldId,omitempty"`
 	PlayerID string                 `json:"playerId,omitempty"`
-	Map      *gamemap.Grid          `json:"map,omitempty"`
+	Map      *wsMapState            `json:"map,omitempty"`
 	Player   *gamemap.PlayerState   `json:"player,omitempty"`
 	Snapshot *gamemap.WorldSnapshot `json:"snapshot,omitempty"`
 	Tick     uint64                 `json:"tick,omitempty"`
@@ -136,7 +148,7 @@ type disconnectCommand struct {
 type worldHub struct {
 	worldID      string
 	world        *gamemap.AuthoritativeWorld
-	mapState     *gamemap.Grid
+	mapState     *wsMapState
 	tickInterval time.Duration
 
 	register   chan registerCommand
@@ -149,7 +161,7 @@ type worldHub struct {
 	playerToClient map[string]*wsClient
 }
 
-func newWorldHub(worldID string, world *gamemap.AuthoritativeWorld, mapState *gamemap.Grid, tickInterval time.Duration) *worldHub {
+func newWorldHub(worldID string, world *gamemap.AuthoritativeWorld, mapState *wsMapState, tickInterval time.Duration) *worldHub {
 	return &worldHub{
 		worldID:        worldID,
 		world:          world,
@@ -245,6 +257,7 @@ func (h *worldHub) handleAddPlayer(cmd addPlayerCommand) {
 		Type:     "player_added",
 		WorldID:  h.worldID,
 		PlayerID: playerID,
+		Map:      h.mapState,
 		Player:   &state,
 	})
 }
@@ -290,10 +303,9 @@ func sendDirect(c *wsClient, msg wsServerMessage) {
 	enqueuePayload(c, payload)
 }
 
-
 // enqueuePayload creates an async send queue per client
-//		1. It decouples prodcucers from socket writes: hub logic just enqueues; writer goroutine owns actual writes.
-// 		2. Prevents hub blocking on slow clients: if the client consumes slowly and pipe block, we drop the updates instead of stalling server
+//  1. It decouples prodcucers from socket writes: hub logic just enqueues; writer goroutine owns actual writes.
+//  2. Prevents hub blocking on slow clients: if the client consumes slowly and pipe block, we drop the updates instead of stalling server
 func enqueuePayload(c *wsClient, payload []byte) {
 	defer func() {
 		// Channel may be closed by hub unregister while another goroutine is reporting an error.
@@ -303,6 +315,76 @@ func enqueuePayload(c *wsClient, payload []byte) {
 	case c.send <- payload:
 	default:
 	}
+}
+
+func tileKindToASCII(kind gamemap.TileKind) byte {
+	switch kind {
+	case gamemap.TileWall:
+		return '#'
+	case gamemap.TilePath:
+		return '.'
+	case gamemap.TileGrass:
+		return 'G'
+	case gamemap.TileWater:
+		return '~'
+	case gamemap.TileHouseFloor:
+		return 'H'
+	case gamemap.TileDoor:
+		return 'D'
+	default:
+		return '.'
+	}
+}
+
+func mapRowsFromStationary(m *gamemap.StationaryMap) []string {
+	rows := make([]string, m.H)
+	for y := 0; y < m.H; y++ {
+		row := make([]byte, m.W)
+		for x := 0; x < m.W; x++ {
+			row[x] = tileKindToASCII(m.Tiles[y][x])
+		}
+		rows[y] = string(row)
+	}
+	return rows
+}
+
+func mapTextFromRows(width, height int, tileSize float64, rows []string) string {
+	return fmt.Sprintf("%d\n%d\n%g\n%s\n", width, height, tileSize, strings.Join(rows, "\n"))
+}
+
+func buildWSMapState(m *gamemap.StationaryMap) *wsMapState {
+	rows := mapRowsFromStationary(m)
+	return &wsMapState{
+		Width:    m.W,
+		Height:   m.H,
+		TileSize: m.TileSize,
+		Walkable: append([]bool(nil), m.Walkable...),
+		Rows:     rows,
+		Text:     mapTextFromRows(m.W, m.H, m.TileSize, rows),
+	}
+}
+
+func loadStationaryMap(worldID, configuredPath string) (*gamemap.StationaryMap, string, error) {
+	mapPath := strings.TrimSpace(configuredPath)
+	if mapPath == "" {
+		return nil, "", nil
+	}
+
+	m, err := gamemap.NewStationaryMap(worldID, mapPath)
+	if err == nil {
+		return m, mapPath, nil
+	}
+	if filepath.IsAbs(mapPath) {
+		return nil, "", err
+	}
+
+	fallbackPath := filepath.Join("..", mapPath)
+	m, fallbackErr := gamemap.NewStationaryMap(worldID, fallbackPath)
+	if fallbackErr == nil {
+		return m, fallbackPath, nil
+	}
+
+	return nil, "", fmt.Errorf("%w (fallback %q failed: %v)", err, fallbackPath, fallbackErr)
 }
 
 func main() {
@@ -318,16 +400,34 @@ func main() {
 	}
 
 	// Backend world map initialization.
-	world, err := gamemap.NewAuthoritativeWorld(
-		cfg.worldID,
-		cfg.width,
-		cfg.height,
-		1,
-		true,
-		gamemap.AuthoritativeWorldConfig{},
-	)
+	var world *gamemap.AuthoritativeWorld
+	var mapState *wsMapState
+
+	staticMap, mapPathUsed, err := loadStationaryMap(cfg.worldID, cfg.mapFile)
 	if err != nil {
-		log.Fatalf("failed to construct authoritative world: %v", err)
+		log.Fatalf("failed to load stationary map: %v", err)
+	}
+
+	if staticMap != nil {
+		world, err = gamemap.NewAuthoritativeWorldFromStationaryMap(staticMap, gamemap.AuthoritativeWorldConfig{})
+		if err != nil {
+			log.Fatalf("failed to construct authoritative world from map file %q: %v", mapPathUsed, err)
+		}
+		mapState = buildWSMapState(world.Grid())
+		log.Printf("world map loaded from %q (%dx%d, tileSize=%g)", mapPathUsed, mapState.Width, mapState.Height, mapState.TileSize)
+	} else {
+		world, err = gamemap.NewAuthoritativeWorld(
+			cfg.worldID,
+			cfg.width,
+			cfg.height,
+			1,
+			true,
+			gamemap.AuthoritativeWorldConfig{},
+		)
+		if err != nil {
+			log.Fatalf("failed to construct authoritative world: %v", err)
+		}
+		mapState = buildWSMapState(world.Grid())
 	}
 	worldGrid := world.Grid()
 
@@ -336,8 +436,6 @@ func main() {
 		tickInterval = 50 * time.Millisecond
 	}
 
-	// Map state should store the stationary part of the map that is sent once to newly joined client at the start
-	mapState := worldGrid.Clone()
 	// Initialized a shared hub goroutine that manages all ws clients
 	hub := newWorldHub(cfg.worldID, world, mapState, tickInterval)
 	go hub.run(ctx)
@@ -383,9 +481,8 @@ func main() {
 			_ = conn.Close()
 		}()
 
-
 		// A writter goroutine for each client is spawned, it writes the payload for each wsClient object to client.
-		// Writes as long the wsClient.send channel is open 
+		// Writes as long the wsClient.send channel is open
 		go func() {
 			for payload := range client.send {
 				_ = conn.SetWriteDeadline(time.Now().Add(5 * time.Second))

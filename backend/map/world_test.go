@@ -294,14 +294,13 @@ func newWorldFromASCII(t *testing.T, rows []string) *AuthoritativeWorld {
 	for y := 0; y < len(rows); y++ {
 		for x := 0; x < width; x++ {
 			tile := TilePos{X: x, Y: y}
-			i := y*width + x
 			switch rows[y][x] {
 			case '.', 'S':
 				grid.SetWalkable(tile, true)
-				w.stationary.Tiles[i] = TilePath
+				w.stationary.Tiles[y][x] = TilePath
 			case '#':
 				grid.SetWalkable(tile, false)
-				w.stationary.Tiles[i] = TileWall
+				w.stationary.Tiles[y][x] = TileWall
 			default:
 				t.Fatalf("unsupported test char %q at (%d,%d)", rows[y][x], x, y)
 			}
@@ -316,8 +315,8 @@ func addPlayerAtTile(t *testing.T, w *AuthoritativeWorld, id string, tile TilePo
 	w.mu.Lock()
 	defer w.mu.Unlock()
 
-	require.True(t, w.stationary.Grid.IsWalkable(tile), "tile must be walkable for test setup")
-	state, err := w.dynamic.AddPlayer(id, w.stationary.Grid.TileCenter(tile), w.tileOfLocked)
+	require.True(t, w.stationary.IsWalkable(tile), "tile must be walkable for test setup")
+	state, err := w.dynamic.AddPlayer(id, w.stationary.TileCenter(tile), w.tileOfLocked)
 	require.NoError(t, err)
 	return state
 }
