@@ -11,8 +11,6 @@ type WorldCanvasProps = {
 }
 
 const PLAYER_RADIUS_RATIO = 0.28
-const VIEWPORT_TILES_W = 24
-const VIEWPORT_TILES_H = 16
 
 export function WorldCanvas({
   world,
@@ -23,6 +21,8 @@ export function WorldCanvas({
 }: WorldCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const cameraRef = useRef({ x: 0, y: 0 })
+  const animationFrameRef = useRef(0)
+  const [viewportSize, setViewportSize] = useState({ width: 0, height: 0 })
   const [hoveredPlayerId, setHoveredPlayerId] = useState<string | null>(null)
 
   const toWorldCoordinates = (clientX: number, clientY: number): { x: number; y: number } | null => {
@@ -45,6 +45,33 @@ export function WorldCanvas({
     if (!canvas) {
       return
     }
+    const container = canvas.parentElement
+    if (!container) {
+      return
+    }
+
+    const updateViewport = () => {
+      const rect = container.getBoundingClientRect()
+      setViewportSize({
+        width: Math.max(320, Math.floor(rect.width)),
+        height: Math.max(280, Math.floor(rect.height)),
+      })
+    }
+
+    updateViewport()
+    const observer = new ResizeObserver(updateViewport)
+    observer.observe(container)
+
+    return () => {
+      observer.disconnect()
+    }
+  }, [])
+
+  useEffect(() => {
+    const canvas = canvasRef.current
+    if (!canvas) {
+      return
+    }
 
     const ctx = canvas.getContext('2d')
     if (!ctx) {
@@ -54,184 +81,280 @@ export function WorldCanvas({
 
     const worldWidthPx = world.width * world.tileSize
     const worldHeightPx = world.height * world.tileSize
-    const viewportWidthPx = VIEWPORT_TILES_W * world.tileSize
-    const viewportHeightPx = VIEWPORT_TILES_H * world.tileSize
+    const viewportWidthPx = viewportSize.width
+    const viewportHeightPx = viewportSize.height
+    if (viewportWidthPx <= 0 || viewportHeightPx <= 0) {
+      return
+    }
     canvas.width = viewportWidthPx
     canvas.height = viewportHeightPx
+    const terrainByTile = new Map(terrain.map((tile) => [`${tile.x},${tile.y}`, tile.type]))
 
-    const selfPlayer = players.find((player) => player.isSelf)
-    const followPosition = selfPlayer?.renderPosition ?? selfPlayer?.position ?? { x: world.width / 2, y: world.height / 2 }
-    const targetCenterX = (followPosition.x + 0.5) * world.tileSize
-    const targetCenterY = (followPosition.y + 0.5) * world.tileSize
-    const unclampedCameraX = targetCenterX - viewportWidthPx / 2
-    const unclampedCameraY = targetCenterY - viewportHeightPx / 2
-    const maxCameraX = Math.max(worldWidthPx - viewportWidthPx, 0)
-    const maxCameraY = Math.max(worldHeightPx - viewportHeightPx, 0)
-    const cameraX = Math.min(Math.max(unclampedCameraX, 0), maxCameraX)
-    const cameraY = Math.min(Math.max(unclampedCameraY, 0), maxCameraY)
-    cameraRef.current = { x: cameraX, y: cameraY }
+    const drawTallGrassForeground = (
+      timestamp: number,
+      tile: TerrainTile,
+      screenX: number,
+      screenY: number,
+      selfRenderPosition: { x: number; y: number },
+      selfMoving: boolean,
+    ) => {
+      const dx = tile.x + 0.5 - selfRenderPosition.x
+      const dy = tile.y + 0.5 - selfRenderPosition.y
+      const distance = Math.hypot(dx, dy)
+      const interaction = Math.max(0, 1 - distance / 2.2)
+      const brushWave = Math.sin(timestamp * 0.03 + tile.x * 0.85 + tile.y * 0.5)
+      const directionalPush = interaction > 0 ? Math.sign(dx || 1) * interaction * 1.8 : 0
+      const sway = selfMoving ? brushWave * interaction * 3 + directionalPush : 0
 
-    ctx.clearRect(0, 0, viewportWidthPx, viewportHeightPx)
-    ctx.fillStyle = '#285f31'
-    ctx.fillRect(0, 0, viewportWidthPx, viewportHeightPx)
+      ctx.fillStyle = '#8de071'
+      ctx.fillRect(screenX + 5 + sway, screenY + 12, 2, world.tileSize - 14)
+      ctx.fillRect(screenX + 11 + sway * 0.8, screenY + 9, 2, world.tileSize - 11)
+      ctx.fillRect(screenX + 17 + sway * 1.1, screenY + 11, 2, world.tileSize - 13)
+      ctx.fillStyle = 'rgba(32, 86, 38, 0.46)'
+      ctx.fillRect(screenX + 3 + sway * 0.4, screenY + world.tileSize - 7, world.tileSize - 6, 6)
+    }
 
-    for (const tile of terrain) {
-      const tileX = tile.x * world.tileSize
-      const tileY = tile.y * world.tileSize
-      const screenX = tileX - cameraX
-      const screenY = tileY - cameraY
-      if (screenX + world.tileSize < 0 || screenY + world.tileSize < 0) {
-        continue
-      }
-      if (screenX > viewportWidthPx || screenY > viewportHeightPx) {
-        continue
-      }
+    const renderFrame = (timestamp: number) => {
+      const selfPlayer = players.find((player) => player.isSelf)
+      const selfRenderPosition = selfPlayer?.renderPosition ?? selfPlayer?.position ?? { x: world.width / 2, y: world.height / 2 }
+      const selfMoving = !!selfPlayer && (
+        Math.abs((selfPlayer.renderPosition?.x ?? selfPlayer.position.x) - selfPlayer.position.x) > 0.01 ||
+        Math.abs((selfPlayer.renderPosition?.y ?? selfPlayer.position.y) - selfPlayer.position.y) > 0.01
+      )
+      const targetCenterX = (selfRenderPosition.x + 0.5) * world.tileSize
+      const targetCenterY = (selfRenderPosition.y + 0.5) * world.tileSize
+      const unclampedCameraX = targetCenterX - viewportWidthPx / 2
+      const unclampedCameraY = targetCenterY - viewportHeightPx / 2
+      const maxCameraX = Math.max(worldWidthPx - viewportWidthPx, 0)
+      const maxCameraY = Math.max(worldHeightPx - viewportHeightPx, 0)
+      const cameraX = Math.min(Math.max(unclampedCameraX, 0), maxCameraX)
+      const cameraY = Math.min(Math.max(unclampedCameraY, 0), maxCameraY)
+      cameraRef.current = { x: cameraX, y: cameraY }
 
-      let baseColor = '#4d8f3f'
-      if (tile.type === 'path') baseColor = '#b68c59'
-      if (tile.type === 'tall_grass') baseColor = '#3e7e35'
-      if (tile.type === 'tree') baseColor = '#2f6d32'
-      if (tile.type === 'flower') baseColor = '#4d8f3f'
-      if (tile.type === 'rock') baseColor = '#4d8f3f'
-      if (tile.type === 'water') baseColor = '#2f7ebf'
+      ctx.clearRect(0, 0, viewportWidthPx, viewportHeightPx)
+      ctx.fillStyle = '#285f31'
+      ctx.fillRect(0, 0, viewportWidthPx, viewportHeightPx)
 
-      // Tile base and 2.5D bevel.
-      ctx.fillStyle = baseColor
-      ctx.fillRect(screenX, screenY, world.tileSize, world.tileSize)
-      ctx.fillStyle = 'rgba(255,255,255,0.12)'
-      ctx.fillRect(screenX, screenY, world.tileSize, 2)
-      ctx.fillRect(screenX, screenY, 2, world.tileSize)
-      ctx.fillStyle = 'rgba(0,0,0,0.16)'
-      ctx.fillRect(screenX, screenY + world.tileSize - 2, world.tileSize, 2)
-      ctx.fillRect(screenX + world.tileSize - 2, screenY, 2, world.tileSize)
+      const visibleTallGrass: Array<{ tile: TerrainTile; screenX: number; screenY: number }> = []
 
-      if (tile.type === 'path') {
-        ctx.fillStyle = '#9a7549'
-        for (let i = 0; i < 5; i += 1) {
-          const px = screenX + 3 + ((i * 5) % (world.tileSize - 6))
-          const py = screenY + 5 + ((i * 7) % (world.tileSize - 10))
-          ctx.fillRect(px, py, 3, 2)
+      for (const tile of terrain) {
+        const tileX = tile.x * world.tileSize
+        const tileY = tile.y * world.tileSize
+        const screenX = tileX - cameraX
+        const screenY = tileY - cameraY
+        if (screenX + world.tileSize < 0 || screenY + world.tileSize < 0) {
+          continue
         }
-      } else if (tile.type === 'tall_grass') {
-        ctx.fillStyle = '#7ccf66'
-        ctx.fillRect(screenX + 6, screenY + 7, 2, world.tileSize - 11)
-        ctx.fillRect(screenX + 13, screenY + 5, 2, world.tileSize - 8)
-        ctx.fillRect(screenX + 20, screenY + 8, 2, world.tileSize - 12)
-      } else if (tile.type === 'tree') {
-        ctx.fillStyle = '#5b3922'
-        ctx.fillRect(screenX + world.tileSize / 2 - 2, screenY + world.tileSize / 2, 4, world.tileSize / 2 - 2)
-        ctx.fillStyle = '#2f7a35'
-        ctx.fillRect(screenX + 5, screenY + 4, world.tileSize - 10, 8)
-        ctx.fillRect(screenX + 3, screenY + 10, world.tileSize - 6, 7)
-        ctx.fillStyle = '#245728'
-        ctx.fillRect(screenX + 4, screenY + 15, world.tileSize - 8, 6)
-      } else if (tile.type === 'flower') {
-        ctx.fillStyle = '#ffd166'
-        ctx.fillRect(screenX + world.tileSize / 2 - 1, screenY + world.tileSize / 2 - 1, 2, 2)
-        ctx.fillStyle = '#ff6b9a'
-        ctx.fillRect(screenX + world.tileSize / 2 - 5, screenY + world.tileSize / 2 - 1, 2, 2)
-        ctx.fillRect(screenX + world.tileSize / 2 + 3, screenY + world.tileSize / 2 - 1, 2, 2)
-        ctx.fillRect(screenX + world.tileSize / 2 - 1, screenY + world.tileSize / 2 - 5, 2, 2)
-        ctx.fillRect(screenX + world.tileSize / 2 - 1, screenY + world.tileSize / 2 + 3, 2, 2)
-      } else if (tile.type === 'rock') {
-        ctx.fillStyle = '#7e8b8f'
-        ctx.fillRect(screenX + 7, screenY + 10, world.tileSize - 14, 8)
-        ctx.fillStyle = '#a8b2b5'
-        ctx.fillRect(screenX + 9, screenY + 11, world.tileSize - 18, 2)
-      } else if (tile.type === 'water') {
-        ctx.fillStyle = '#78c1f5'
-        ctx.fillRect(screenX + 4, screenY + 8, world.tileSize - 8, 2)
-        ctx.fillRect(screenX + 6, screenY + 14, world.tileSize - 12, 2)
-        ctx.fillRect(screenX + 5, screenY + 20, world.tileSize - 10, 1)
-      }
-    }
+        if (screenX > viewportWidthPx || screenY > viewportHeightPx) {
+          continue
+        }
 
-    ctx.strokeStyle = 'rgba(12, 32, 18, 0.25)'
-    ctx.lineWidth = 1
-    for (let x = 0; x <= worldWidthPx; x += world.tileSize) {
-      const screenX = x - cameraX
-      if (screenX < 0 || screenX > viewportWidthPx) {
-        continue
-      }
-      ctx.beginPath()
-      ctx.moveTo(screenX, 0)
-      ctx.lineTo(screenX, viewportHeightPx)
-      ctx.stroke()
-    }
-    for (let y = 0; y <= worldHeightPx; y += world.tileSize) {
-      const screenY = y - cameraY
-      if (screenY < 0 || screenY > viewportHeightPx) {
-        continue
-      }
-      ctx.beginPath()
-      ctx.moveTo(0, screenY)
-      ctx.lineTo(viewportWidthPx, screenY)
-      ctx.stroke()
-    }
+        let baseColor = '#4d8f3f'
+        if (tile.type === 'path') baseColor = '#b68c59'
+        if (tile.type === 'tall_grass') baseColor = '#3e7e35'
+        if (tile.type === 'tree') baseColor = '#2f6d32'
+        if (tile.type === 'flower') baseColor = '#4d8f3f'
+        if (tile.type === 'rock') baseColor = '#4d8f3f'
+        if (tile.type === 'water') baseColor = '#2f7ebf'
+        if (tile.type === 'bridge') baseColor = '#9a6b37'
 
-    for (const player of players) {
-      const drawPosition = player.renderPosition ?? player.position
-      const centerX = (drawPosition.x + 0.5) * world.tileSize - cameraX
-      const centerY = (drawPosition.y + 0.5) * world.tileSize - cameraY
-      if (centerX < -world.tileSize || centerY < -world.tileSize) {
-        continue
-      }
-      if (centerX > viewportWidthPx + world.tileSize || centerY > viewportHeightPx + world.tileSize) {
-        continue
-      }
-      const radius = world.tileSize * PLAYER_RADIUS_RATIO
-      const spriteW = Math.max(8, Math.floor(radius * 1.9))
-      const spriteH = Math.max(10, Math.floor(radius * 2.2))
-      const spriteX = Math.round(centerX - spriteW / 2)
-      const spriteY = Math.round(centerY - spriteH / 2)
+        ctx.fillStyle = baseColor
+        ctx.fillRect(screenX, screenY, world.tileSize, world.tileSize)
+        ctx.fillStyle = 'rgba(255,255,255,0.12)'
+        ctx.fillRect(screenX, screenY, world.tileSize, 2)
+        ctx.fillRect(screenX, screenY, 2, world.tileSize)
+        ctx.fillStyle = 'rgba(0,0,0,0.16)'
+        ctx.fillRect(screenX, screenY + world.tileSize - 2, world.tileSize, 2)
+        ctx.fillRect(screenX + world.tileSize - 2, screenY, 2, world.tileSize)
 
-      // Pixel-style shadow and body.
-      ctx.fillStyle = 'rgba(12, 24, 16, 0.45)'
-      ctx.fillRect(spriteX + 1, spriteY + spriteH - 1, spriteW - 2, 3)
-      ctx.fillStyle = '#f8fafc'
-      ctx.fillRect(spriteX - 1, spriteY - 1, spriteW + 2, spriteH + 2)
-      ctx.fillStyle = player.color
-      ctx.fillRect(spriteX, spriteY, spriteW, spriteH)
-      ctx.fillStyle = 'rgba(255,255,255,0.22)'
-      ctx.fillRect(spriteX + 1, spriteY + 1, spriteW - 2, 2)
-      ctx.fillStyle = 'rgba(0,0,0,0.25)'
-      ctx.fillRect(spriteX + 1, spriteY + spriteH - 3, spriteW - 2, 2)
-
-      if (player.isSelf) {
-        ctx.strokeStyle = '#38bdf8'
-        ctx.lineWidth = 2
-        ctx.strokeRect(spriteX - 4, spriteY - 4, spriteW + 8, spriteH + 8)
+        if (tile.type === 'path') {
+          ctx.fillStyle = '#9a7549'
+          for (let i = 0; i < 5; i += 1) {
+            const px = screenX + 3 + ((i * 5) % (world.tileSize - 6))
+            const py = screenY + 5 + ((i * 7) % (world.tileSize - 10))
+            ctx.fillRect(px, py, 3, 2)
+          }
+        } else if (tile.type === 'tall_grass') {
+          ctx.fillStyle = '#4ca646'
+          ctx.fillRect(screenX + 3, screenY + 4, world.tileSize - 6, 4)
+          visibleTallGrass.push({ tile, screenX, screenY })
+        } else if (tile.type === 'tree') {
+          ctx.fillStyle = '#5b3922'
+          ctx.fillRect(screenX + world.tileSize / 2 - 2, screenY + world.tileSize / 2, 4, world.tileSize / 2 - 2)
+          ctx.fillStyle = '#2f7a35'
+          ctx.fillRect(screenX + 5, screenY + 4, world.tileSize - 10, 8)
+          ctx.fillRect(screenX + 3, screenY + 10, world.tileSize - 6, 7)
+          ctx.fillStyle = '#245728'
+          ctx.fillRect(screenX + 4, screenY + 15, world.tileSize - 8, 6)
+        } else if (tile.type === 'flower') {
+          ctx.fillStyle = '#ffd166'
+          ctx.fillRect(screenX + world.tileSize / 2 - 1, screenY + world.tileSize / 2 - 1, 2, 2)
+          ctx.fillStyle = '#ff6b9a'
+          ctx.fillRect(screenX + world.tileSize / 2 - 5, screenY + world.tileSize / 2 - 1, 2, 2)
+          ctx.fillRect(screenX + world.tileSize / 2 + 3, screenY + world.tileSize / 2 - 1, 2, 2)
+          ctx.fillRect(screenX + world.tileSize / 2 - 1, screenY + world.tileSize / 2 - 5, 2, 2)
+          ctx.fillRect(screenX + world.tileSize / 2 - 1, screenY + world.tileSize / 2 + 3, 2, 2)
+        } else if (tile.type === 'rock') {
+          ctx.fillStyle = '#7e8b8f'
+          ctx.fillRect(screenX + 7, screenY + 10, world.tileSize - 14, 8)
+          ctx.fillStyle = '#a8b2b5'
+          ctx.fillRect(screenX + 9, screenY + 11, world.tileSize - 18, 2)
+        } else if (tile.type === 'water') {
+          ctx.fillStyle = '#78c1f5'
+          ctx.fillRect(screenX + 4, screenY + 8, world.tileSize - 8, 2)
+          ctx.fillRect(screenX + 6, screenY + 14, world.tileSize - 12, 2)
+          ctx.fillRect(screenX + 5, screenY + 20, world.tileSize - 10, 1)
+        } else if (tile.type === 'bridge') {
+          ctx.fillStyle = '#7b4f25'
+          ctx.fillRect(screenX + 3, screenY + 6, world.tileSize - 6, world.tileSize - 12)
+          ctx.fillStyle = '#b8854d'
+          ctx.fillRect(screenX + 4, screenY + 8, world.tileSize - 8, 2)
+          ctx.fillRect(screenX + 4, screenY + 13, world.tileSize - 8, 2)
+          ctx.fillRect(screenX + 4, screenY + 18, world.tileSize - 8, 2)
+          ctx.fillStyle = '#5f3b1a'
+          ctx.fillRect(screenX + 2, screenY + 5, 2, world.tileSize - 10)
+          ctx.fillRect(screenX + world.tileSize - 4, screenY + 5, 2, world.tileSize - 10)
+        }
       }
 
-      if (hoveredPlayerId === player.id) {
-        ctx.strokeStyle = '#ffffff'
-        ctx.lineWidth = 1.5
-        ctx.strokeRect(spriteX - 5, spriteY - 5, spriteW + 10, spriteH + 10)
-      }
-
-      const isSelected = selectedPlayerId === player.id
-      if (isSelected) {
-        ctx.strokeStyle = '#f59e0b'
-        ctx.lineWidth = 2.5
-        ctx.strokeRect(spriteX - 6, spriteY - 6, spriteW + 12, spriteH + 12)
-      }
-
-      const label = player.isSelf ? 'You' : player.username
-      ctx.font = '12px Trebuchet MS, sans-serif'
-      const labelWidth = ctx.measureText(label).width
-      const boxWidth = labelWidth + 10
-      const boxHeight = 16
-      const boxX = centerX - boxWidth / 2
-      const boxY = centerY - radius - 20
-      ctx.fillStyle = 'rgba(10, 18, 33, 0.8)'
-      ctx.fillRect(boxX, boxY, boxWidth, boxHeight)
-      ctx.strokeStyle = 'rgba(148, 163, 184, 0.7)'
+      ctx.strokeStyle = 'rgba(12, 32, 18, 0.25)'
       ctx.lineWidth = 1
-      ctx.strokeRect(boxX, boxY, boxWidth, boxHeight)
-      ctx.fillStyle = '#f8fafc'
-      ctx.fillText(label, boxX + 5, boxY + 11.5)
+      for (let x = 0; x <= worldWidthPx; x += world.tileSize) {
+        const screenX = x - cameraX
+        if (screenX < 0 || screenX > viewportWidthPx) {
+          continue
+        }
+        ctx.beginPath()
+        ctx.moveTo(screenX, 0)
+        ctx.lineTo(screenX, viewportHeightPx)
+        ctx.stroke()
+      }
+      for (let y = 0; y <= worldHeightPx; y += world.tileSize) {
+        const screenY = y - cameraY
+        if (screenY < 0 || screenY > viewportHeightPx) {
+          continue
+        }
+        ctx.beginPath()
+        ctx.moveTo(0, screenY)
+        ctx.lineTo(viewportWidthPx, screenY)
+        ctx.stroke()
+      }
+
+      for (const player of players) {
+        const drawPosition = player.renderPosition ?? player.position
+        const centerX = (drawPosition.x + 0.5) * world.tileSize - cameraX
+        const centerY = (drawPosition.y + 0.5) * world.tileSize - cameraY
+        if (centerX < -world.tileSize || centerY < -world.tileSize) {
+          continue
+        }
+        if (centerX > viewportWidthPx + world.tileSize || centerY > viewportHeightPx + world.tileSize) {
+          continue
+        }
+        const radius = world.tileSize * PLAYER_RADIUS_RATIO
+        const spriteSize = Math.max(10, Math.floor(radius * 2.2))
+        const spriteX = Math.round(centerX - spriteSize / 2)
+        const spriteY = Math.round(centerY - spriteSize / 2)
+        const tileType = terrainByTile.get(`${Math.floor(drawPosition.x)},${Math.floor(drawPosition.y)}`)
+        const inTallGrass = tileType === 'tall_grass'
+        const bodyHeight = inTallGrass ? Math.floor(spriteSize * 0.72) : spriteSize
+
+        if (player.isSelf) {
+          const px = Math.max(2, Math.floor(world.tileSize * 0.12))
+          const cx = Math.round(centerX)
+          const cy = Math.round(centerY)
+          const starOffsets: Array<[number, number]> = [
+            [0, -3],
+            [-1, -2],
+            [1, -2],
+            [-3, -1],
+            [-2, -1],
+            [-1, -1],
+            [0, -1],
+            [1, -1],
+            [2, -1],
+            [3, -1],
+            [-2, 0],
+            [-1, 0],
+            [0, 0],
+            [1, 0],
+            [2, 0],
+            [-1, 1],
+            [0, 1],
+            [1, 1],
+            [-2, 2],
+            [2, 2],
+            [0, 2],
+            [0, 3],
+          ]
+
+          ctx.fillStyle = 'rgba(12, 24, 16, 0.45)'
+          ctx.fillRect(cx - px * 2, cy + px * 2, px * 4, px)
+          ctx.fillStyle = '#fff7c0'
+          for (const [dx, dy] of starOffsets) {
+            ctx.fillRect(cx + dx * px - Math.floor(px / 2), cy + dy * px - Math.floor(px / 2), px, px)
+          }
+          ctx.fillStyle = '#f6c444'
+          ctx.fillRect(cx - Math.floor(px / 2), cy - Math.floor(px / 2), px, px)
+        } else {
+          ctx.fillStyle = 'rgba(12, 24, 16, 0.45)'
+          ctx.fillRect(spriteX + 1, spriteY + bodyHeight - 1, spriteSize - 2, 3)
+          ctx.fillStyle = '#f8fafc'
+          ctx.fillRect(spriteX - 1, spriteY - 1, spriteSize + 2, bodyHeight + 2)
+          ctx.fillStyle = player.color
+          ctx.fillRect(spriteX, spriteY, spriteSize, bodyHeight)
+          ctx.fillStyle = 'rgba(255,255,255,0.22)'
+          ctx.fillRect(spriteX + 1, spriteY + 1, spriteSize - 2, 2)
+          ctx.fillStyle = 'rgba(0,0,0,0.25)'
+          ctx.fillRect(spriteX + 1, spriteY + bodyHeight - 3, spriteSize - 2, 2)
+        }
+
+        if (player.isSelf) {
+          ctx.strokeStyle = '#38bdf8'
+          ctx.lineWidth = 2
+          ctx.strokeRect(spriteX - 5, spriteY - 5, spriteSize + 10, bodyHeight + 10)
+        }
+
+        if (hoveredPlayerId === player.id) {
+          ctx.strokeStyle = '#ffffff'
+          ctx.lineWidth = 1.5
+          ctx.strokeRect(spriteX - 5, spriteY - 5, spriteSize + 10, bodyHeight + 10)
+        }
+
+        const isSelected = selectedPlayerId === player.id
+        if (isSelected) {
+          ctx.strokeStyle = '#f59e0b'
+          ctx.lineWidth = 2.5
+          ctx.strokeRect(spriteX - 6, spriteY - 6, spriteSize + 12, bodyHeight + 12)
+        }
+
+        const label = player.isSelf ? 'You' : player.username
+        ctx.font = '12px "Press Start 2P", "VT323", "Lucida Console", monospace'
+        const labelWidth = ctx.measureText(label).width
+        const boxWidth = labelWidth + 10
+        const boxHeight = 16
+        const boxX = centerX - boxWidth / 2
+        const boxY = centerY - radius - 20
+        ctx.fillStyle = 'rgba(10, 18, 33, 0.8)'
+        ctx.fillRect(boxX, boxY, boxWidth, boxHeight)
+        ctx.strokeStyle = 'rgba(148, 163, 184, 0.7)'
+        ctx.lineWidth = 1
+        ctx.strokeRect(boxX, boxY, boxWidth, boxHeight)
+        ctx.fillStyle = '#f8fafc'
+        ctx.fillText(label, boxX + 5, boxY + 11.5)
+      }
+
+      for (const grass of visibleTallGrass) {
+        drawTallGrassForeground(timestamp, grass.tile, grass.screenX, grass.screenY, selfRenderPosition, selfMoving)
+      }
+
+      animationFrameRef.current = window.requestAnimationFrame(renderFrame)
     }
-  }, [hoveredPlayerId, players, selectedPlayerId, terrain, world])
+
+    animationFrameRef.current = window.requestAnimationFrame(renderFrame)
+    return () => {
+      window.cancelAnimationFrame(animationFrameRef.current)
+    }
+  }, [hoveredPlayerId, players, selectedPlayerId, terrain, viewportSize, world])
 
   const findNearestPlayer = (clientX: number, clientY: number): WorldPlayer | null => {
     const worldPoint = toWorldCoordinates(clientX, clientY)

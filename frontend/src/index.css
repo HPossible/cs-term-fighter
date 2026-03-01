@@ -2,8 +2,11 @@ body {
   margin: 0;
   min-width: 320px;
   min-height: 100vh;
-  font-family: 'Trebuchet MS', 'Segoe UI', Tahoma, sans-serif;
-  background: radial-gradient(circle at 20% 20%, #1f3352, #0a1221 55%);
+  font-family: 'Press Start 2P', 'VT323', 'Lucida Console', monospace;
+  background:
+    radial-gradient(circle at 18% 18%, rgba(253, 235, 182, 0.7), transparent 42%),
+    radial-gradient(circle at 82% 84%, rgba(126, 205, 157, 0.58), transparent 48%),
+    #a7d789;
 }
 
 #root {

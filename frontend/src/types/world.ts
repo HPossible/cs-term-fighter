@@ -9,7 +9,7 @@ export type WorldConfig = {
   tileSize: number
 }
 
-export type TileType = 'path' | 'grass' | 'tall_grass' | 'tree' | 'flower' | 'rock' | 'water'
+export type TileType = 'path' | 'grass' | 'tall_grass' | 'tree' | 'flower' | 'rock' | 'water' | 'bridge'
 
 export type TerrainTile = {
   x: number
