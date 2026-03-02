@@ -85,7 +85,6 @@ var playerSeq atomic.Uint64
 
 type wsClientMessage struct {
 	Type     string          `json:"type"`
-	PlayerID string          `json:"playerId,omitempty"`
 	Input    *wsInputPayload `json:"input,omitempty"`
 }
 
@@ -141,17 +140,13 @@ type wsServerMessage struct {
 
 
 type registerCommand struct {
-	client *wsClient
+	client      *wsClient
+	requestedID string
+	tile        *gamemap.TilePos
 }
 
 type unregisterCommand struct {
 	client *wsClient
-}
-
-type addPlayerCommand struct {
-	client      *wsClient
-	requestedID string
-	tile 		TilePos
 }
 
 type inputCommand struct {
@@ -173,7 +168,6 @@ type worldHub struct {
 	// The type following the chan declaration refers to the type of input value for that particular channel.
 	register   chan registerCommand
 	unregister chan unregisterCommand
-	addPlayer  chan addPlayerCommand
 	setInput   chan inputCommand
 	disconnect chan disconnectCommand
 
@@ -203,7 +197,6 @@ func newWorldHub(worldID string, world *gamemap.AuthoritativeWorld, mapState *ws
 		tickInterval:   tickInterval,
 		register:       make(chan registerCommand, 256),
 		unregister:     make(chan unregisterCommand, 256),
-		addPlayer:      make(chan addPlayerCommand, 1024),
 		setInput:       make(chan inputCommand, 4096),
 		disconnect:     make(chan disconnectCommand, 1024),
 		clients:        make(map[*wsClient]struct{}),
@@ -226,15 +219,14 @@ func (h *worldHub) run(ctx context.Context) {
 				WorldID: h.worldID,
 				Map:     h.mapState,
 			})
+			h.handleRegister(cmd)
 		case cmd := <-h.unregister:
 			h.removeClient(cmd.client)
-		case cmd := <-h.addPlayer:
-			h.handleAddPlayer(cmd)
 		case cmd := <-h.setInput:
 			if cmd.client.playerID == "" {
 				h.sendToClient(cmd.client, wsServerMessage{
 					Type:  "error",
-					Error: "world: add player before sending input",
+					Error: "world: player not registered",
 				})
 				continue
 			}
@@ -265,7 +257,7 @@ func (h *worldHub) run(ctx context.Context) {
 	}
 }
 
-func (h *worldHub) handleAddPlayer(cmd addPlayerCommand) {
+func (h *worldHub) handleRegister(cmd registerCommand) {
 	if cmd.client.playerID != "" {
 		h.sendToClient(cmd.client, wsServerMessage{
 			Type:  "error",
@@ -283,8 +275,8 @@ func (h *worldHub) handleAddPlayer(cmd addPlayerCommand) {
 		state gamemap.PlayerState
 		err   error
 	)
-	if h.fixedSpawn != nil {
-		state, err = h.world.AddPlayerAtTile(playerID, *h.fixedSpawn)
+	if cmd.tile != nil {
+		state, err = h.world.AddPlayerAtTile(playerID, *cmd.tile)
 	} else {
 		state, err = h.world.AddPlayer(playerID)
 	}
@@ -429,6 +421,119 @@ func loadStationaryMap(worldID, configuredPath string) (*gamemap.StationaryMap, 
 	return nil, "", fmt.Errorf("%w (fallback %q failed: %v)", err, fallbackPath, fallbackErr)
 }
 
+func parseOptionalSpawnTile(rawX, rawY string) (*gamemap.TilePos, error) {
+	rawX = strings.TrimSpace(rawX)
+	rawY = strings.TrimSpace(rawY)
+
+	if rawX == "" && rawY == "" {
+		return nil, nil
+	}
+	if rawX == "" || rawY == "" {
+		return nil, fmt.Errorf("world: spawnX and spawnY must both be provided")
+	}
+
+	x, err := strconv.Atoi(rawX)
+	if err != nil {
+		return nil, fmt.Errorf("world: invalid spawnX %q", rawX)
+	}
+	y, err := strconv.Atoi(rawY)
+	if err != nil {
+		return nil, fmt.Errorf("world: invalid spawnY %q", rawY)
+	}
+
+	tile := gamemap.TilePos{X: x, Y: y}
+	return &tile, nil
+}
+
+func makeWSHandler(hub *worldHub) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		requestedID := strings.TrimSpace(r.URL.Query().Get("playerId"))
+		spawnTile, err := parseOptionalSpawnTile(
+			r.URL.Query().Get("spawnX"),
+			r.URL.Query().Get("spawnY"),
+		)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+
+		// Turning HTTP request to web socket handshake (conn is the new websocket)
+		// A new wsClient initialized and is registered in hub
+		conn, err := upgrader.Upgrade(w, r, nil)
+		if err != nil {
+			log.Printf("websocket upgrade failed: %v", err)
+			return
+		}
+		client := &wsClient{
+			conn: conn,
+			send: make(chan []byte, 128),
+		}
+		hub.register <- registerCommand{
+			client:      client,
+			requestedID: requestedID,
+			tile:        spawnTile,
+		}
+
+		defer func() {
+			hub.unregister <- unregisterCommand{client: client}
+			_ = conn.Close()
+		}()
+
+		// A writter goroutine for each client is spawned, it writes the payload for each wsClient object to client.
+		// Writes as long the wsClient.send channel is open
+		go func() {
+			for payload := range client.send {
+				_ = conn.SetWriteDeadline(time.Now().Add(5 * time.Second))
+				if err := conn.WriteMessage(websocket.TextMessage, payload); err != nil {
+					_ = conn.Close()
+					return
+				}
+			}
+		}()
+
+		conn.SetReadLimit(4 << 10) // 4KB
+
+		for {
+			_, payload, err := conn.ReadMessage()
+			if err != nil {
+				return
+			}
+
+			var msg wsClientMessage
+			if err := json.Unmarshal(payload, &msg); err != nil {
+				sendDirect(client, wsServerMessage{
+					Type:  "error",
+					Error: "world: invalid json payload",
+				})
+				continue
+			}
+
+			switch msg.Type {
+			case "input":
+				if msg.Input == nil {
+					sendDirect(client, wsServerMessage{
+						Type:  "error",
+						Error: "world: missing input payload",
+					})
+					continue
+				}
+				hub.setInput <- inputCommand{
+					client: client,
+					input:  msg.Input.mask(),
+				}
+			case "disconnect":
+				hub.disconnect <- disconnectCommand{client: client}
+				return
+			default:
+				sendDirect(client, wsServerMessage{
+					Type:  "error",
+					Error: "world: unsupported message type",
+				})
+			}
+		}
+	}
+}
+
 func main() {
 	// Loads environment variables and setup configuration.
 	_ = godotenv.Load()
@@ -504,84 +609,7 @@ func main() {
 	})
 
 	// Each client gets its own handler goroutine for each /ws request
-	mux.HandleFunc("/ws", func(w http.ResponseWriter, r *http.Request) {
-		// Turning HTTP request to web socket handshake (conn is the new websocket)
-		// A new wsClient initialized and is registered in hub
-		conn, err := upgrader.Upgrade(w, r, nil)
-		if err != nil {
-			log.Printf("websocket upgrade failed: %v", err)
-			return
-		}
-		client := &wsClient{
-			conn: conn,
-			send: make(chan []byte, 128),
-		}
-		hub.register <- registerCommand{client: client}
-
-		defer func() {
-			hub.unregister <- unregisterCommand{client: client}
-			_ = conn.Close()
-		}()
-
-		// A writter goroutine for each client is spawned, it writes the payload for each wsClient object to client.
-		// Writes as long the wsClient.send channel is open
-		go func() {
-			for payload := range client.send {
-				_ = conn.SetWriteDeadline(time.Now().Add(5 * time.Second))
-				if err := conn.WriteMessage(websocket.TextMessage, payload); err != nil {
-					_ = conn.Close()
-					return
-				}
-			}
-		}()
-
-		conn.SetReadLimit(4 << 10) // 4KB
-
-		for {
-			_, payload, err := conn.ReadMessage()
-			if err != nil {
-				return
-			}
-
-			var msg wsClientMessage
-			if err := json.Unmarshal(payload, &msg); err != nil {
-				sendDirect(client, wsServerMessage{
-					Type:  "error",
-					Error: "world: invalid json payload",
-				})
-				continue
-			}
-
-			switch msg.Type {
-			case "add_player":
-				hub.addPlayer <- addPlayerCommand{
-					client:      client,
-					requestedID: msg.PlayerID,
-					tilePos:	 msg. 
-				}
-			case "input":
-				if msg.Input == nil {
-					sendDirect(client, wsServerMessage{
-						Type:  "error",
-						Error: "world: missing input payload",
-					})
-					continue
-				}
-				hub.setInput <- inputCommand{
-					client: client,
-					input:  msg.Input.mask(),
-				}
-			case "disconnect":
-				hub.disconnect <- disconnectCommand{client: client}
-				return
-			default:
-				sendDirect(client, wsServerMessage{
-					Type:  "error",
-					Error: "world: unsupported message type",
-				})
-			}
-		}
-	})
+	mux.HandleFunc("/ws", makeWSHandler(hub))
 
 	addr := fmt.Sprintf(":%d", cfg.port)
 	log.Printf("world-server listening on %s", addr)
