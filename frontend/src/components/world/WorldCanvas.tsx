@@ -13,6 +13,9 @@ type WorldCanvasProps = {
 const PLAYER_RADIUS_RATIO = 0.28
 const VIEWPORT_TILES_W = 24
 const VIEWPORT_TILES_H = 16
+const SMOOTHING_STIFFNESS = 16
+const MAX_FRAME_DT_SEC = 0.1
+const SNAP_DISTANCE_TILES = 3
 
 export function WorldCanvas({
   world,
@@ -23,7 +26,23 @@ export function WorldCanvas({
 }: WorldCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const cameraRef = useRef({ x: 0, y: 0 })
+  const smoothedPositionsRef = useRef<Map<string, { x: number; y: number }>>(new Map())
+  const lastFrameTimeRef = useRef<number | null>(null)
   const [hoveredPlayerId, setHoveredPlayerId] = useState<string | null>(null)
+  const [frameTimeMs, setFrameTimeMs] = useState(0)
+
+  useEffect(() => {
+    let rafID = 0
+    const loop = (ts: number) => {
+      setFrameTimeMs(ts)
+      rafID = requestAnimationFrame(loop)
+    }
+    rafID = requestAnimationFrame(loop)
+    return () => {
+      cancelAnimationFrame(rafID)
+      lastFrameTimeRef.current = null
+    }
+  }, [])
 
   const toWorldCoordinates = (clientX: number, clientY: number): { x: number; y: number } | null => {
     const canvas = canvasRef.current
@@ -59,8 +78,50 @@ export function WorldCanvas({
     canvas.width = viewportWidthPx
     canvas.height = viewportHeightPx
 
+    const now = frameTimeMs > 0 ? frameTimeMs : performance.now()
+    const prev = lastFrameTimeRef.current ?? now
+    let dtSec = (now - prev) / 1000
+    if (!Number.isFinite(dtSec) || dtSec < 0) {
+      dtSec = 0
+    }
+    if (dtSec > MAX_FRAME_DT_SEC) {
+      dtSec = MAX_FRAME_DT_SEC
+    }
+    lastFrameTimeRef.current = now
+    const smoothFactor = 1 - Math.exp(-SMOOTHING_STIFFNESS * dtSec)
+
+    const byID = smoothedPositionsRef.current
+    const activeIDs = new Set(players.map((player) => player.id))
+    for (const id of Array.from(byID.keys())) {
+      if (!activeIDs.has(id)) {
+        byID.delete(id)
+      }
+    }
+    for (const player of players) {
+      const target = player.renderPosition ?? player.position
+      const current = byID.get(player.id)
+      if (!current) {
+        byID.set(player.id, { x: target.x, y: target.y })
+        continue
+      }
+      const dx = target.x - current.x
+      const dy = target.y - current.y
+      if (Math.hypot(dx, dy) > SNAP_DISTANCE_TILES) {
+        byID.set(player.id, { x: target.x, y: target.y })
+        continue
+      }
+      byID.set(player.id, {
+        x: current.x + dx * smoothFactor,
+        y: current.y + dy * smoothFactor,
+      })
+    }
+
     const selfPlayer = players.find((player) => player.isSelf)
-    const followPosition = selfPlayer?.renderPosition ?? selfPlayer?.position ?? { x: world.width / 2, y: world.height / 2 }
+    const followPosition =
+      (selfPlayer ? byID.get(selfPlayer.id) : undefined) ??
+      selfPlayer?.renderPosition ??
+      selfPlayer?.position ??
+      { x: world.width / 2, y: world.height / 2 }
     const targetCenterX = (followPosition.x + 0.5) * world.tileSize
     const targetCenterY = (followPosition.y + 0.5) * world.tileSize
     const unclampedCameraX = targetCenterX - viewportWidthPx / 2
@@ -170,7 +231,7 @@ export function WorldCanvas({
     }
 
     for (const player of players) {
-      const drawPosition = player.renderPosition ?? player.position
+      const drawPosition = byID.get(player.id) ?? player.renderPosition ?? player.position
       const centerX = (drawPosition.x + 0.5) * world.tileSize - cameraX
       const centerY = (drawPosition.y + 0.5) * world.tileSize - cameraY
       if (centerX < -world.tileSize || centerY < -world.tileSize) {
@@ -231,14 +292,24 @@ export function WorldCanvas({
       ctx.fillStyle = '#f8fafc'
       ctx.fillText(label, boxX + 5, boxY + 11.5)
     }
-  }, [hoveredPlayerId, players, selectedPlayerId, terrain, world])
+  }, [frameTimeMs, hoveredPlayerId, players, selectedPlayerId, terrain, world])
 
   const findNearestPlayer = (clientX: number, clientY: number): WorldPlayer | null => {
     const worldPoint = toWorldCoordinates(clientX, clientY)
     if (!worldPoint) {
       return null
     }
-    return findNearestSelectablePlayer(players, worldPoint, world.tileSize)
+    const smoothedPlayers = players.map((player) => {
+      const smoothed = smoothedPositionsRef.current.get(player.id)
+      if (!smoothed) {
+        return player
+      }
+      return {
+        ...player,
+        renderPosition: smoothed,
+      }
+    })
+    return findNearestSelectablePlayer(smoothedPlayers, worldPoint, world.tileSize)
   }
 
   const handleCanvasClick = (event: MouseEvent<HTMLCanvasElement>) => {

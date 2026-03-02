@@ -36,3 +36,7 @@ pnpm-debug.log*
 # Local planning/design docs (not source code)
 plan.pdf
 CS 130 Project Design Doc (4).pdf
+
+# Go build cache
+.gocache/
+**/.gocache/
