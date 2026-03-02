@@ -355,7 +355,11 @@ export function WorldPage() {
         case 'player_added':
           setSelfPlayerId(event.playerId)
           if (event.map) setWorldMap(event.map)
-          if (event.player) setSnapshotPlayers((prev) => upsertSnapshotPlayer(prev, event.player))
+
+          const player = event.player
+          if (player != null) {
+            setSnapshotPlayers(prev => upsertSnapshotPlayer(prev, player))
+          }
           return
         case 'player_disconnected':
           setSelfPlayerId(null)
@@ -472,12 +476,14 @@ export function WorldPage() {
         <div className="world-sidebar-top">
           {selfPlayer ? (
             <PlayerInfoPanel
-              selfPlayer={selfPlayer}
-              inspectedPlayer={selectedPlayer}
-              proximityTarget={nearbyPlayer}
-              isCreatingBattle={isCreatingBattle}
-              onInviteToBattle={handleInviteToBattle}
-            />
+            world={world}
+            terrain={terrain}
+            selfPlayer={selfPlayer}
+            inspectedPlayer={selectedPlayer}
+            proximityTarget={nearbyPlayer}
+            isCreatingBattle={isCreatingBattle}
+            onInviteToBattle={handleInviteToBattle}
+          />
           ) : (
             <aside className="player-panel">
               <h2>Your Player</h2>

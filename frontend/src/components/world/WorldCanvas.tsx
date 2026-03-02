@@ -11,8 +11,7 @@ type WorldCanvasProps = {
 }
 
 const PLAYER_RADIUS_RATIO = 0.28
-const VIEWPORT_TILES_W = 24
-const VIEWPORT_TILES_H = 16
+
 const SMOOTHING_STIFFNESS = 16
 const MAX_FRAME_DT_SEC = 0.1
 const SNAP_DISTANCE_TILES = 3
