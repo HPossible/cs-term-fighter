@@ -3,6 +3,7 @@ package gamemap
 import (
 	"context"
 	"math/rand"
+	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -31,7 +32,6 @@ func TestAuthoritativeWorld_TickUpdatesPlayers(t *testing.T) {
 	assert.True(t, u.EnteredNewTile)
 	assert.False(t, u.HitTerrain)
 	assert.False(t, u.BlockedByPlayer)
-	assert.Greater(t, u.Pos.X, u.PrevPos.X)
 
 	p1, ok := w.GetPlayer("p1")
 	require.True(t, ok)
@@ -100,6 +100,105 @@ func TestAuthoritativeWorld_BlocksMoveIntoOccupiedTile(t *testing.T) {
 	assert.Equal(t, []string{"b"}, snap.Occupancy[1].PlayerIDs)
 }
 
+// Purpose: Exercise concurrent input submission for five players and verify the next-tick map matches an exact expected layout.
+func TestAuthoritativeWorld_ConcurrentFivePlayers_NextTickMatchesExpectedMap(t *testing.T) {
+	t.Parallel()
+
+	w := newWorldFromASCII(t, []string{
+		".....",
+		"..#..",
+		".....",
+	})
+
+	addPlayerAtTile(t, w, "p1", TilePos{X: 0, Y: 0})
+	addPlayerAtTile(t, w, "p2", TilePos{X: 2, Y: 0})
+	addPlayerAtTile(t, w, "p3", TilePos{X: 0, Y: 1})
+	addPlayerAtTile(t, w, "p4", TilePos{X: 2, Y: 2})
+	addPlayerAtTile(t, w, "p5", TilePos{X: 4, Y: 2})
+
+	inputs := map[string]InputMask{
+		"p1": InRight, // moves into (1,0)
+		"p2": InLeft,  // conflicts for (1,0), blocked by p1
+		"p3": InUp,    // moves into vacated (0,0)
+		"p4": InUp,    // blocked by terrain wall at (2,1)
+		"p5": InLeft,  // moves to (3,2)
+	}
+
+	type inputResult struct {
+		id  string
+		err error
+	}
+	results := make(chan inputResult, len(inputs))
+	start := make(chan struct{})
+
+	var wg sync.WaitGroup
+	wg.Add(len(inputs))
+	for id, input := range inputs {
+		id := id
+		input := input
+		go func() {
+			defer wg.Done()
+			<-start
+			results <- inputResult{id: id, err: w.SetPlayerInput(id, input)}
+		}()
+	}
+
+	close(start)
+	wg.Wait()
+	close(results)
+
+	for result := range results {
+		require.NoErrorf(t, result.err, "set input failed for %s", result.id)
+	}
+
+	res := w.Tick(1.0)
+	require.Equal(t, uint64(1), res.Tick)
+	require.Len(t, res.Updates, 5)
+
+	p2 := findTickUpdate(t, res.Updates, "p2")
+	assert.True(t, p2.BlockedByPlayer)
+	assert.Equal(t, TilePos{X: 2, Y: 0}, p2.Tile)
+
+	p4 := findTickUpdate(t, res.Updates, "p4")
+	assert.True(t, p4.HitTerrain)
+	assert.Equal(t, TilePos{X: 2, Y: 2}, p4.Tile)
+
+	wantTiles := map[string]TilePos{
+		"p1": {X: 1, Y: 0},
+		"p2": {X: 2, Y: 0},
+		"p3": {X: 0, Y: 0},
+		"p4": {X: 2, Y: 2},
+		"p5": {X: 3, Y: 2},
+	}
+
+	gotByID := make(map[string]PlayerState, len(res.Snapshot.Players))
+	for _, p := range res.Snapshot.Players {
+		gotByID[p.ID] = p
+	}
+
+	require.Len(t, gotByID, len(wantTiles))
+	for id, want := range wantTiles {
+		got, ok := gotByID[id]
+		require.Truef(t, ok, "missing player %q in snapshot", id)
+		assert.Equalf(t, want, got.Tile, "unexpected tile for %s", id)
+	}
+
+	wantOccupancy := map[TilePos]string{
+		{X: 0, Y: 0}: "p3",
+		{X: 1, Y: 0}: "p1",
+		{X: 2, Y: 0}: "p2",
+		{X: 2, Y: 2}: "p4",
+		{X: 3, Y: 2}: "p5",
+	}
+
+	gotOccupancy := make(map[TilePos]string, len(res.Snapshot.Occupancy))
+	for _, occ := range res.Snapshot.Occupancy {
+		require.Len(t, occ.PlayerIDs, 1)
+		gotOccupancy[occ.Tile] = occ.PlayerIDs[0]
+	}
+	assert.Equal(t, wantOccupancy, gotOccupancy)
+}
+
 // Purpose: Cover world/player lifecycle APIs and validation for common server-side failure paths.
 func TestAuthoritativeWorld_PlayerLifecycleAndValidation(t *testing.T) {
 	t.Parallel()
@@ -134,6 +233,32 @@ func TestAuthoritativeWorld_PlayerLifecycleAndValidation(t *testing.T) {
 	assert.False(t, ok)
 }
 
+// Purpose: Ensure deterministic spawn placement validates bounds/walkability and occupancy.
+func TestAuthoritativeWorld_AddPlayerAtTile_ValidationAndPlacement(t *testing.T) {
+	t.Parallel()
+
+	w := newWorldFromASCII(t, []string{
+		"..",
+		"#.",
+	})
+
+	p, err := w.AddPlayerAtTile("p1", TilePos{X: 1, Y: 1})
+	require.NoError(t, err)
+	assert.Equal(t, TilePos{X: 1, Y: 1}, p.Tile)
+
+	_, err = w.AddPlayerAtTile("p2", TilePos{X: 0, Y: 1})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "spawn tile not walkable")
+
+	_, err = w.AddPlayerAtTile("p3", TilePos{X: -1, Y: 0})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "spawn tile out of bounds")
+
+	_, err = w.AddPlayerAtTile("p4", TilePos{X: 1, Y: 1})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "tile already occupied")
+}
+
 // Purpose: Verify negative dt is clamped to zero and outputs remain deterministically ordered.
 func TestAuthoritativeWorld_TickNegativeDTClampsAndOrders(t *testing.T) {
 	t.Parallel()
@@ -155,10 +280,8 @@ func TestAuthoritativeWorld_TickNegativeDTClampsAndOrders(t *testing.T) {
 	require.Len(t, res.Updates, 2)
 
 	assert.Equal(t, "a", res.Updates[0].ID)
-	assert.Equal(t, res.Updates[0].PrevPos, res.Updates[0].Pos)
 	assert.False(t, res.Updates[0].EnteredNewTile)
 	assert.Equal(t, "b", res.Updates[1].ID)
-	assert.Equal(t, res.Updates[1].PrevPos, res.Updates[1].Pos)
 	assert.False(t, res.Updates[1].EnteredNewTile)
 
 	require.Len(t, res.Snapshot.Players, 2)
@@ -316,7 +439,8 @@ func addPlayerAtTile(t *testing.T, w *AuthoritativeWorld, id string, tile TilePo
 	defer w.mu.Unlock()
 
 	require.True(t, w.stationary.IsWalkable(tile), "tile must be walkable for test setup")
-	state, err := w.dynamic.AddPlayer(id, w.stationary.TileCenter(tile), w.tileOfLocked)
+
+	state, err := w.dynamic.AddPlayer(id, tile)
 	require.NoError(t, err)
 	return state
 }

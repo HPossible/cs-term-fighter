@@ -3,7 +3,6 @@ package gamemap
 import (
 	"errors"
 	"fmt"
-	"math"
 	"os"
 	"strconv"
 	"strings"
@@ -202,20 +201,6 @@ func (m *StationaryMap) TileAt(t TilePos) (TileKind, bool) {
 func (m *StationaryMap) setTileKind(x, y int, kind TileKind) {
 	m.Tiles[y][x] = kind
 	m.Walkable[m.idx(x, y)] = kind.IsWalkable()
-}
-
-func (m *StationaryMap) WorldToTile(p Vec2) TilePos {
-	return TilePos{
-		X: int(math.Floor(p.X / m.TileSize)),
-		Y: int(math.Floor(p.Y / m.TileSize)),
-	}
-}
-
-func (m *StationaryMap) TileCenter(t TilePos) Vec2 {
-	return Vec2{
-		X: (float64(t.X) + 0.5) * m.TileSize,
-		Y: (float64(t.Y) + 0.5) * m.TileSize,
-	}
 }
 
 // MoveTile attempts to move exactly one tile using the given input.

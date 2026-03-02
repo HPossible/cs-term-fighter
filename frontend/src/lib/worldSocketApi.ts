@@ -7,15 +7,6 @@ export type MovementInput = {
   right: boolean
 }
 
-export type WorldPoint = {
-  x: number
-  y: number
-}
-
-export type AddPlayerRequest = {
-  playerId?: string
-}
-
 export type WorldMapState = {
   width: number
   height: number
@@ -27,7 +18,6 @@ export type WorldMapState = {
 
 export type SnapshotPlayer = {
   id: string
-  pos: WorldPoint
   tile: GridPosition
   inputMask: number
   lastHitTerrain: boolean
@@ -57,11 +47,9 @@ export type WorldSocketEvent =
   | { type: 'player_disconnected'; worldId: string }
   | { type: 'world_tick'; worldId: string; tick: number; snapshot?: WorldSnapshot; map?: WorldMapState }
 
-type RawVec2 = { X: number; Y: number }
 type RawTilePos = { X: number; Y: number }
 type RawPlayerState = {
   ID: string
-  Pos: RawVec2
   Tile: RawTilePos
   Input: number
   LastHitTerrain: boolean
@@ -177,14 +165,6 @@ export class WorldSocketApi {
     return () => {
       this.listeners.delete(listener)
     }
-  }
-
-  addPlayer(request: AddPlayerRequest = {}): void {
-    const payload: Record<string, unknown> = { type: 'add_player' }
-    if (request.playerId && request.playerId.length > 0) {
-      payload.playerId = request.playerId
-    }
-    this.send(payload)
   }
 
   sendInput(input: MovementInput): void {
@@ -375,18 +355,16 @@ function playerFromRaw(value: unknown): SnapshotPlayer | undefined {
     return undefined
   }
   const raw = value as Partial<RawPlayerState>
-  if (typeof raw.ID !== 'string' || !isRecord(raw.Pos) || !isRecord(raw.Tile)) {
+  if (typeof raw.ID !== 'string' || !isRecord(raw.Tile)) {
     return undefined
   }
-  const pos = vec2FromRaw(raw.Pos)
   const tile = tileFromRaw(raw.Tile)
-  if (!pos || !tile) {
+  if (!tile) {
     return undefined
   }
 
   return {
     id: raw.ID,
-    pos,
     tile,
     inputMask: typeof raw.Input === 'number' ? raw.Input : 0,
     lastHitTerrain: Boolean(raw.LastHitTerrain),
@@ -413,17 +391,6 @@ function occupancyFromRaw(value: unknown): SnapshotOccupancy | undefined {
     tile,
     playerIDs: raw.PlayerIDs.filter((entry): entry is string => typeof entry === 'string'),
   }
-}
-
-function vec2FromRaw(value: unknown): WorldPoint | undefined {
-  if (!isRecord(value)) {
-    return undefined
-  }
-  const raw = value as Partial<RawVec2>
-  if (typeof raw.X !== 'number' || typeof raw.Y !== 'number') {
-    return undefined
-  }
-  return { x: raw.X, y: raw.Y }
 }
 
 function tileFromRaw(value: unknown): GridPosition | undefined {

@@ -12,7 +12,6 @@ Frontend should use `frontend/src/lib/worldSocketApi.ts`.
 - `new WorldSocketApi(url?)`
 - `api.connect()`
 - `api.subscribe((event) => { ... })`
-- `api.addPlayer({ playerId? })`
 - `api.sendInput({ up, down, left, right })`
 - `api.bindKeyboardInput(window)` (optional convenience)
 - `api.disconnect()`
@@ -22,7 +21,7 @@ Frontend should use `frontend/src/lib/worldSocketApi.ts`.
 1. Create API instance.
 2. Register `subscribe` listener before `connect`.
 3. Call `connect()`.
-4. On `open` event, call `addPlayer(...)` once.
+4. Wait for server `player_added` event (player is auto-added during register).
 5. Collect keyboard state continuously.
 6. Every fixed interval (recommended: same as server tick, default `120ms`), call `sendInput(currentInputState)`.
 7. On each `world_tick`, update local render state from `snapshot` and rerender.
@@ -43,7 +42,6 @@ const unsubscribe = api.subscribe((event) => {
 })
 
 api.connect()
-api.addPlayer({ playerId: 'you' })
 
 const flushMs = 50
 const timer = window.setInterval(() => {
@@ -67,10 +65,6 @@ Server endpoint: `ws://<host>:8080/ws` (or configured via `VITE_WORLD_WS_URL`).
 
 ### Client -> Server
 
-- Add player:
-```json
-{"type":"add_player","playerId":"alice"}
-```
 - Input:
 ```json
 {"type":"input","input":{"up":true,"down":false,"left":false,"right":true}}
@@ -109,3 +103,4 @@ Frontend (`frontend/.env.example`):
 World server (`world-server/.env.example`):
 
 - `WORLD_TICK_MS` (default `120`)
+- `WORLD_TEST_ADDPLAYER_TILE` (optional `x,y` fixed spawn tile for deterministic register-time spawn testing)

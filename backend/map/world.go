@@ -9,7 +9,7 @@ import (
 )
 
 // AuthoritativeWorldConfig configures server-side simulation.
-// The runtime is now fully tile-based, so config is intentionally minimal.
+// The runtime is fully tile-based, so config is intentionally minimal.
 type AuthoritativeWorldConfig struct{}
 
 func (c AuthoritativeWorldConfig) normalize(m *StationaryMap) (AuthoritativeWorldConfig, error) {
@@ -22,8 +22,6 @@ func (c AuthoritativeWorldConfig) normalize(m *StationaryMap) (AuthoritativeWorl
 // PlayerTickUpdate records one player's simulation result for a tick.
 type PlayerTickUpdate struct {
 	ID              string
-	PrevPos         Vec2
-	Pos             Vec2
 	PrevTile        TilePos
 	Tile            TilePos
 	Input           InputMask
@@ -106,21 +104,35 @@ func (w *AuthoritativeWorld) AddPlayer(id string) (PlayerState, error) {
 	if err != nil {
 		return PlayerState{}, err
 	}
-	return w.dynamic.AddPlayer(id, spawn, w.tileOfLocked)
+	return w.dynamic.AddPlayer(id, spawn)
+}
+
+// AddPlayerAtTile inserts a player at a specific tile.
+func (w *AuthoritativeWorld) AddPlayerAtTile(id string, tile TilePos) (PlayerState, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+
+	if !w.stationary.InBounds(tile) {
+		return PlayerState{}, errors.New("world: spawn tile out of bounds")
+	}
+	if !w.stationary.IsWalkable(tile) {
+		return PlayerState{}, errors.New("world: spawn tile not walkable")
+	}
+	return w.dynamic.AddPlayer(id, tile)
 }
 
 // DisconnectPlayer removes a disconnected player from authoritative state.
 func (w *AuthoritativeWorld) DisconnectPlayer(id string) bool {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	return w.dynamic.RemovePlayer(id, w.tileOfLocked)
+	return w.dynamic.RemovePlayer(id)
 }
 
 // RemovePlayer removes a player from authoritative state.
 func (w *AuthoritativeWorld) RemovePlayer(id string) bool {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	return w.dynamic.RemovePlayer(id, w.tileOfLocked)
+	return w.dynamic.RemovePlayer(id)
 }
 
 // SetPlayerInput updates the server-side input intent used on subsequent ticks.
@@ -134,14 +146,14 @@ func (w *AuthoritativeWorld) SetPlayerInput(id string, input InputMask) error {
 func (w *AuthoritativeWorld) GetPlayer(id string) (PlayerState, bool) {
 	w.mu.RLock()
 	defer w.mu.RUnlock()
-	return w.dynamic.GetPlayer(id, w.tileOfLocked)
+	return w.dynamic.GetPlayer(id)
 }
 
 // Snapshot returns a deterministic copy of current authoritative state.
 func (w *AuthoritativeWorld) Snapshot() WorldSnapshot {
 	w.mu.RLock()
 	defer w.mu.RUnlock()
-	return w.dynamic.Snapshot(w.tileOfLocked)
+	return w.dynamic.Snapshot()
 }
 
 // Tick advances every player by dt seconds using server-authoritative movement.
@@ -153,11 +165,19 @@ func (w *AuthoritativeWorld) Tick(dt float64) TickResult {
 		dt = 0
 	}
 
-	step := func(pos Vec2, input InputMask, stepDT float64) (Vec2, bool, bool) {
-		return w.stepDiscreteLocked(pos, input, stepDT)
+	step := func(fromTile TilePos, input InputMask, stepDT float64) (TilePos, bool, bool) {
+		if stepDT <= 0 {
+			return fromTile, false, false
+		}
+
+		toTile, moved, hit := w.stationary.MoveTile(fromTile, input)
+		if !moved {
+			return fromTile, false, hit
+		}
+		return toTile, true, false
 	}
 
-	tick, updatedAt, updates, snapshot := w.dynamic.Tick(dt, step, w.tileOfLocked)
+	tick, updatedAt, updates, snapshot := w.dynamic.Tick(dt, step)
 	return TickResult{
 		Tick:      tick,
 		DT:        dt,
@@ -200,7 +220,7 @@ func (w *AuthoritativeWorld) Run(ctx context.Context, tickInterval time.Duration
 	return ch
 }
 
-func (w *AuthoritativeWorld) randomSpawnLocked() (Vec2, error) {
+func (w *AuthoritativeWorld) randomSpawnLocked() (TilePos, error) {
 	candidates := make([]TilePos, 0, w.stationary.W*w.stationary.H)
 	for y := 0; y < w.stationary.H; y++ {
 		for x := 0; x < w.stationary.W; x++ {
@@ -216,26 +236,8 @@ func (w *AuthoritativeWorld) randomSpawnLocked() (Vec2, error) {
 	}
 
 	if len(candidates) == 0 {
-		return Vec2{}, errors.New("world: no walkable spawn tile found")
+		return TilePos{}, errors.New("world: no walkable spawn tile found")
 	}
 
-	tile := candidates[w.rng.Intn(len(candidates))]
-	return w.stationary.TileCenter(tile), nil
-}
-
-func (w *AuthoritativeWorld) tileOfLocked(pos Vec2) TilePos {
-	return w.stationary.WorldToTile(pos)
-}
-
-func (w *AuthoritativeWorld) stepDiscreteLocked(pos Vec2, input InputMask, dt float64) (Vec2, bool, bool) {
-	if dt <= 0 {
-		return pos, false, false
-	}
-
-	fromTile := w.stationary.WorldToTile(pos)
-	toTile, moved, hit := w.stationary.MoveTile(fromTile, input)
-	if !moved {
-		return pos, false, hit
-	}
-	return w.stationary.TileCenter(toTile), true, false
+	return candidates[w.rng.Intn(len(candidates))], nil
 }

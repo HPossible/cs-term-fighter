@@ -9,7 +9,6 @@ import (
 // PlayerState is one authoritative runtime player state.
 type PlayerState struct {
 	ID                string
-	Pos               Vec2
 	Tile              TilePos
 	Input             InputMask
 	LastHitTerrain    bool
@@ -33,14 +32,11 @@ type WorldSnapshot struct {
 }
 
 // DynamicStepFn advances one player on the stationary map for a single tick.
-type DynamicStepFn func(pos Vec2, input InputMask, dt float64) (newPos Vec2, enteredNewTile bool, hit bool)
-
-// TileLocator maps world-space coordinates to tile coordinates.
-type TileLocator func(pos Vec2) TilePos
+type DynamicStepFn func(fromTile TilePos, input InputMask, dt float64) (toTile TilePos, moved bool, hit bool)
 
 type dynamicPlayer struct {
 	ID                string
-	Pos               Vec2
+	Tile              TilePos
 	Input             InputMask
 	LastHitTerrain    bool
 	LastBlockedByPeer bool
@@ -75,7 +71,7 @@ func (m *DynamicMap) TickCount() uint64 {
 	return m.tick
 }
 
-func (m *DynamicMap) AddPlayer(id string, spawn Vec2, tileOf TileLocator) (PlayerState, error) {
+func (m *DynamicMap) AddPlayer(id string, spawn TilePos) (PlayerState, error) {
 	var zero PlayerState
 	if id == "" {
 		return zero, errors.New("world: empty player id")
@@ -83,30 +79,30 @@ func (m *DynamicMap) AddPlayer(id string, spawn Vec2, tileOf TileLocator) (Playe
 	if _, exists := m.players[id]; exists {
 		return zero, errors.New("world: player already exists")
 	}
-
-	p := &dynamicPlayer{
-		ID:       id,
-		Pos:      spawn,
-		LastTick: m.tick,
-	}
-
-	spawnTile := tileOf(spawn)
-	if _, occupied := m.occupancy[spawnTile]; occupied {
+	if _, occupied := m.occupancy[spawn]; occupied {
 		return zero, errors.New("world: tile already occupied")
 	}
 
+	p := &dynamicPlayer{
+		ID:       id,
+		Tile:     spawn,
+		LastTick: m.tick,
+	}
+
 	m.players[id] = p
-	m.occupancy[spawnTile] = id
+	m.occupancy[spawn] = id
 	m.updatedAt = time.Now()
-	return m.playerState(p, tileOf), nil
+	return m.playerState(p), nil
 }
 
-func (m *DynamicMap) RemovePlayer(id string, tileOf TileLocator) bool {
-	if _, ok := m.players[id]; !ok {
+func (m *DynamicMap) RemovePlayer(id string) bool {
+	p, ok := m.players[id]
+	if !ok {
 		return false
 	}
+
 	delete(m.players, id)
-	m.rebuildOccupancy(tileOf)
+	delete(m.occupancy, p.Tile)
 	m.updatedAt = time.Now()
 	return true
 }
@@ -121,37 +117,34 @@ func (m *DynamicMap) SetPlayerInput(id string, input InputMask) error {
 	return nil
 }
 
-func (m *DynamicMap) GetPlayer(id string, tileOf TileLocator) (PlayerState, bool) {
+func (m *DynamicMap) GetPlayer(id string) (PlayerState, bool) {
 	p, ok := m.players[id]
 	if !ok {
 		return PlayerState{}, false
 	}
-	return m.playerState(p, tileOf), true
+	return m.playerState(p), true
 }
 
-func (m *DynamicMap) Snapshot(tileOf TileLocator) WorldSnapshot {
-	return m.snapshot(tileOf)
+func (m *DynamicMap) Snapshot() WorldSnapshot {
+	return m.snapshot()
 }
 
-func (m *DynamicMap) Tick(dt float64, step DynamicStepFn, tileOf TileLocator) (tick uint64, updatedAt time.Time, updates []PlayerTickUpdate, snapshot WorldSnapshot) {
+func (m *DynamicMap) Tick(dt float64, step DynamicStepFn) (tick uint64, updatedAt time.Time, updates []PlayerTickUpdate, snapshot WorldSnapshot) {
 	ids := m.sortedPlayerIDs()
 	candidates := make(map[string]tickCandidate, len(ids))
+
 	for _, id := range ids {
 		p := m.players[id]
-		prevPos := p.Pos
-		prevTile := tileOf(prevPos)
-		nextPos, enteredNewTile, hitTerrain := step(prevPos, p.Input, dt)
-		nextTile := tileOf(nextPos)
+		prevTile := p.Tile
+		nextTile, moved, hitTerrain := step(prevTile, p.Input, dt)
 
 		update := PlayerTickUpdate{
 			ID:             id,
-			PrevPos:        prevPos,
-			Pos:            nextPos,
 			PrevTile:       prevTile,
 			Tile:           nextTile,
 			Input:          p.Input,
 			HitTerrain:     hitTerrain,
-			EnteredNewTile: enteredNewTile,
+			EnteredNewTile: moved,
 		}
 		candidates[id] = tickCandidate{update: update}
 	}
@@ -167,13 +160,11 @@ func (m *DynamicMap) Tick(dt float64, step DynamicStepFn, tileOf TileLocator) (t
 		p := m.players[id]
 		prevTile := c.update.PrevTile
 		nextTile := c.update.Tile
-		nextPos := c.update.Pos
 		enteredNewTile := c.update.EnteredNewTile
 		blockedByPlayer := false
 
 		if enteredNewTile {
 			if occupantID, occupiedByPeer := occupied[nextTile]; occupiedByPeer && occupantID != id {
-				nextPos = p.Pos
 				nextTile = prevTile
 				enteredNewTile = false
 				blockedByPlayer = true
@@ -183,12 +174,11 @@ func (m *DynamicMap) Tick(dt float64, step DynamicStepFn, tileOf TileLocator) (t
 			}
 		}
 
-		p.Pos = nextPos
+		p.Tile = nextTile
 		p.LastHitTerrain = c.update.HitTerrain
 		p.LastBlockedByPeer = blockedByPlayer
 		p.LastEnteredTile = enteredNewTile
 
-		c.update.Pos = nextPos
 		c.update.Tile = nextTile
 		c.update.EnteredNewTile = enteredNewTile
 		c.update.BlockedByPlayer = blockedByPlayer
@@ -204,26 +194,14 @@ func (m *DynamicMap) Tick(dt float64, step DynamicStepFn, tileOf TileLocator) (t
 	}
 	m.occupancy = occupied
 
-	snapshot = m.snapshot(tileOf)
+	snapshot = m.snapshot()
 	return m.tick, now, updates, snapshot
 }
 
-func (m *DynamicMap) rebuildOccupancy(tileOf TileLocator) {
-	m.occupancy = make(map[TilePos]string, len(m.players))
-	for _, id := range m.sortedPlayerIDs() {
-		p := m.players[id]
-		tile := tileOf(p.Pos)
-		if _, exists := m.occupancy[tile]; exists {
-			continue
-		}
-		m.occupancy[tile] = id
-	}
-}
-
-func (m *DynamicMap) snapshot(tileOf TileLocator) WorldSnapshot {
+func (m *DynamicMap) snapshot() WorldSnapshot {
 	players := make([]PlayerState, 0, len(m.players))
 	for _, id := range m.sortedPlayerIDs() {
-		players = append(players, m.playerState(m.players[id], tileOf))
+		players = append(players, m.playerState(m.players[id]))
 	}
 
 	tiles := make([]TilePos, 0, len(m.occupancy))
@@ -253,11 +231,10 @@ func (m *DynamicMap) snapshot(tileOf TileLocator) WorldSnapshot {
 	}
 }
 
-func (m *DynamicMap) playerState(p *dynamicPlayer, tileOf TileLocator) PlayerState {
+func (m *DynamicMap) playerState(p *dynamicPlayer) PlayerState {
 	return PlayerState{
 		ID:                p.ID,
-		Pos:               p.Pos,
-		Tile:              tileOf(p.Pos),
+		Tile:              p.Tile,
 		Input:             p.Input,
 		LastHitTerrain:    p.LastHitTerrain,
 		LastBlockedByPeer: p.LastBlockedByPeer,
@@ -274,4 +251,3 @@ func (m *DynamicMap) sortedPlayerIDs() []string {
 	sort.Strings(ids)
 	return ids
 }
-

@@ -71,7 +71,15 @@ export function WorldPage() {
 
   const requestedUserId = searchParams.get('userId') ?? ''
   const requestedPlayerId = useMemo(() => requestedUserId.trim(), [requestedUserId])
-  const worldWSURL = useMemo(() => defaultWorldSocketURL(), [])
+  const worldWSURL = useMemo(() => {
+    const baseURL = defaultWorldSocketURL()
+    if (requestedPlayerId.length === 0) {
+      return baseURL
+    }
+
+    const separator = baseURL.includes('?') ? '&' : '?'
+    return `${baseURL}${separator}playerId=${encodeURIComponent(requestedPlayerId)}`
+  }, [requestedPlayerId])
 
   const [presence, setPresence] = useState<PresenceState>('connecting')
   const [worldError, setWorldError] = useState<string | null>(null)
@@ -134,17 +142,9 @@ export function WorldPage() {
     return `${worldMap.width}\n${worldMap.height}\n${worldMap.tileSize}\n${worldMap.rows.join('\n')}\n`
   }, [worldMap])
 
-  const serverTileSize = worldMap?.tileSize ?? 1
   const players = useMemo<WorldPlayer[]>(() => {
     return snapshotPlayers.map((playerState) => {
       const profile = resolveDisplayProfile(playerState.id)
-      const renderPosition =
-        serverTileSize > 0
-          ? {
-              x: playerState.pos.x / serverTileSize - 0.5,
-              y: playerState.pos.y / serverTileSize - 0.5,
-            }
-          : playerState.tile
       return {
         id: playerState.id,
         username: profile.username,
@@ -152,11 +152,11 @@ export function WorldPage() {
         avatarUrl: profile.avatarUrl,
         color: profile.color,
         position: playerState.tile,
-        renderPosition,
+        renderPosition: playerState.tile,
         isSelf: selfPlayerId !== null && playerState.id === selfPlayerId,
       }
     })
-  }, [selfPlayerId, serverTileSize, snapshotPlayers])
+  }, [selfPlayerId, snapshotPlayers])
 
   useEffect(() => {
     if (!selectedPlayerId) {
@@ -181,7 +181,6 @@ export function WorldPage() {
     setIsCreatingBattle(false)
 
     const api = new WorldSocketApi(worldWSURL)
-    let joined = false
     const removeKeyboard = api.bindKeyboardInput(window)
     const unsubscribe = api.subscribe((event) => {
       switch (event.type) {
@@ -192,9 +191,6 @@ export function WorldPage() {
           setPresence('closed')
           return
         case 'error':
-          if (event.error.includes('player already exists') && !joined && requestedPlayerId.length > 0) {
-            api.addPlayer()
-          }
           setWorldError(event.error)
           return
         case 'connected':
@@ -203,14 +199,8 @@ export function WorldPage() {
           if (event.map) {
             setWorldMap(event.map)
           }
-          if (requestedPlayerId.length > 0) {
-            api.addPlayer({ playerId: requestedPlayerId })
-          } else {
-            api.addPlayer()
-          }
           return
         case 'player_added':
-          joined = true
           setSelfPlayerId(event.playerId)
           if (event.map) {
             setWorldMap(event.map)
@@ -242,7 +232,7 @@ export function WorldPage() {
       removeKeyboard()
       api.disconnect()
     }
-  }, [requestedPlayerId, worldWSURL])
+  }, [worldWSURL])
 
   const selfPlayer = useMemo(() => {
     if (!selfPlayerId) {

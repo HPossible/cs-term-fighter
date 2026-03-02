@@ -22,14 +22,15 @@ import (
 	"github.com/redis/go-redis/v9"
 )
 
+// Configuration Reading
 type config struct {
-	port      int
-	redisAddr string
-	worldID   string
-	width     int
-	height    int
-	tickMS    int
-	mapFile   string
+	port              int
+	redisAddr         string
+	worldID           string
+	width             int
+	height            int
+	tickMS            int
+	mapFile           string
 }
 
 func getEnv(key, fallback string) string {
@@ -49,23 +50,38 @@ func mustAtoi(value string, fallback int) int {
 
 func loadConfig() config {
 	return config{
-		port:      mustAtoi(getEnv("PORT", "8080"), 8080),
-		redisAddr: getEnv("REDIS_ADDR", "localhost:6379"),
-		worldID:   getEnv("WORLD_ID", "world-1"),
-		width:     mustAtoi(getEnv("WORLD_WIDTH", "100"), 100),
-		height:    mustAtoi(getEnv("WORLD_HEIGHT", "100"), 100),
-		tickMS:    mustAtoi(getEnv("WORLD_TICK_MS", "120"), 120),
-		mapFile:   strings.TrimSpace(getEnv("WORLD_MAP_FILE", "assets/map.txt")),
+		port:              mustAtoi(getEnv("PORT", "8080"), 8080),
+		redisAddr:         getEnv("REDIS_ADDR", "localhost:6379"),
+		worldID:           getEnv("WORLD_ID", "world-1"),
+		width:             mustAtoi(getEnv("WORLD_WIDTH", "100"), 100),
+		height:            mustAtoi(getEnv("WORLD_HEIGHT", "100"), 100),
+		tickMS:            mustAtoi(getEnv("WORLD_TICK_MS", "120"), 120),
+		mapFile:           strings.TrimSpace(getEnv("WORLD_MAP_FILE", "assets/map.txt")),
 	}
 }
 
+
+
+
+
+
+
+
+// Gorilla websocket configuration, allow upgrading HTTP server to WS
 var upgrader = websocket.Upgrader{
 	CheckOrigin: func(r *http.Request) bool {
 		return true
 	},
 }
 
+// Server side counter to assign player ID to new player, starts from 0
 var playerSeq atomic.Uint64
+
+
+
+
+
+
 
 type wsClientMessage struct {
 	Type     string          `json:"type"`
@@ -78,6 +94,12 @@ type wsInputPayload struct {
 	Down  bool `json:"down"`
 	Left  bool `json:"left"`
 	Right bool `json:"right"`
+}
+
+type wsClient struct {
+	conn     *websocket.Conn
+	send     chan []byte
+	playerID string
 }
 
 func (p wsInputPayload) mask() gamemap.InputMask {
@@ -117,11 +139,6 @@ type wsServerMessage struct {
 	Tick     uint64                 `json:"tick,omitempty"`
 }
 
-type wsClient struct {
-	conn     *websocket.Conn
-	send     chan []byte
-	playerID string
-}
 
 type registerCommand struct {
 	client *wsClient
@@ -134,6 +151,7 @@ type unregisterCommand struct {
 type addPlayerCommand struct {
 	client      *wsClient
 	requestedID string
+	tile 		TilePos
 }
 
 type inputCommand struct {
@@ -151,15 +169,31 @@ type worldHub struct {
 	mapState     *wsMapState
 	tickInterval time.Duration
 
+	// Channels are communication endpoints through which other goroutines send requests to it.
+	// The type following the chan declaration refers to the type of input value for that particular channel.
 	register   chan registerCommand
 	unregister chan unregisterCommand
 	addPlayer  chan addPlayerCommand
 	setInput   chan inputCommand
 	disconnect chan disconnectCommand
 
+
 	clients        map[*wsClient]struct{}
 	playerToClient map[string]*wsClient
 }
+
+
+
+
+
+
+
+
+
+
+
+
+
 
 func newWorldHub(worldID string, world *gamemap.AuthoritativeWorld, mapState *wsMapState, tickInterval time.Duration) *worldHub {
 	return &worldHub{
@@ -245,7 +279,15 @@ func (h *worldHub) handleAddPlayer(cmd addPlayerCommand) {
 		playerID = fmt.Sprintf("p-%d", playerSeq.Add(1))
 	}
 
-	state, err := h.world.AddPlayer(playerID)
+	var (
+		state gamemap.PlayerState
+		err   error
+	)
+	if h.fixedSpawn != nil {
+		state, err = h.world.AddPlayerAtTile(playerID, *h.fixedSpawn)
+	} else {
+		state, err = h.world.AddPlayer(playerID)
+	}
 	if err != nil {
 		h.sendToClient(cmd.client, wsServerMessage{Type: "error", Error: err.Error()})
 		return
@@ -515,6 +557,7 @@ func main() {
 				hub.addPlayer <- addPlayerCommand{
 					client:      client,
 					requestedID: msg.PlayerID,
+					tilePos:	 msg. 
 				}
 			case "input":
 				if msg.Input == nil {
