@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { InventoryPanel } from '../components/world/InventoryDrawer'
 import { PlayerInfoPanel } from '../components/world/PlayerInfoPanel'
@@ -21,20 +21,12 @@ import {
   type WorldMapState,
 } from '../lib/worldSocketApi'
 import '../styles/world.css'
-<<<<<<< HEAD
 import type { OwnedTermInventoryEntry } from '../types/inventory'
-import type { GridPosition, TileType, WorldConfig, WorldPlayer } from '../types/world'
-
-const WORLD: WorldConfig = {
-  width: 351,
-  height: 210,
-=======
 import type { TerrainTile, WorldConfig, WorldPlayer } from '../types/world'
 
 const FALLBACK_WORLD: WorldConfig = {
   width: 40,
   height: 24,
->>>>>>> d88b401ac60dbb5d51bc7315cb8cd3cfa5c27b1b
   tileSize: 28,
 }
 
@@ -238,32 +230,11 @@ export function WorldPage() {
   const [musicVolume, setMusicVolume] = useState(0.45)
   const [musicMuted, setMusicMuted] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
-
-<<<<<<< HEAD
   const musicRef = useRef<HTMLAudioElement | null>(null)
-  const selfPositionRef = useRef<GridPosition>(selfProfile.spawn)
-  const selfRenderPositionRef = useRef<GridPosition>(selfProfile.spawn)
-  const activeKeysRef = useRef<Set<string>>(new Set())
-  const activeDirectionRef = useRef<GridPosition | null>(null)
-  const lastStepAtRef = useRef(0)
-  const animationRef = useRef<{
-    startAt: number
-    from: GridPosition
-    to: GridPosition
-    durationMs: number
-  } | null>(null)
-  const animationFrameIdRef = useRef(0)
 
-  const terrain = useMemo(() => generateTerrain(WORLD), [])
-  const terrainByTile = useMemo(() => {
-    const map = new Map<string, TileType>()
-    for (const tile of terrain) {
-      map.set(`${tile.x},${tile.y}`, tile.type)
-=======
   const world = useMemo<WorldConfig>(() => {
     if (!worldMap) {
       return FALLBACK_WORLD
->>>>>>> d88b401ac60dbb5d51bc7315cb8cd3cfa5c27b1b
     }
     return {
       width: worldMap.width,
@@ -348,156 +319,6 @@ export function WorldPage() {
     setSelectedPlayerId(null)
     setBattleError(null)
     setIsCreatingBattle(false)
-
-<<<<<<< HEAD
-  useEffect(() => {
-    selfPositionRef.current = selfPosition
-  }, [selfPosition])
-
-  useEffect(() => {
-    selfRenderPositionRef.current = selfRenderPosition
-  }, [selfRenderPosition])
-
-  useEffect(() => {
-    const music = new Audio(backgroundMusic)
-    music.loop = true
-    music.preload = 'auto'
-    musicRef.current = music
-
-    const startPlayback = () => {
-      void music.play().catch(() => {})
-    }
-
-    startPlayback()
-    window.addEventListener('pointerdown', startPlayback, { once: true })
-    window.addEventListener('keydown', startPlayback, { once: true })
-
-    return () => {
-      window.removeEventListener('pointerdown', startPlayback)
-      window.removeEventListener('keydown', startPlayback)
-      music.pause()
-      musicRef.current = null
-    }
-  }, [])
-
-  useEffect(() => {
-    const music = musicRef.current
-    if (!music) {
-      return
-    }
-    music.muted = musicMuted
-    music.volume = Math.max(0, Math.min(musicVolume, 1))
-    if (!musicMuted) {
-      void music.play().catch(() => {})
-    }
-  }, [musicMuted, musicVolume])
-
-  useEffect(() => {
-    const computeDirection = (): GridPosition | null => {
-      const keys = activeKeysRef.current
-      const up = keys.has('ArrowUp') || keys.has('w')
-      const down = keys.has('ArrowDown') || keys.has('s')
-      const left = keys.has('ArrowLeft') || keys.has('a')
-      const right = keys.has('ArrowRight') || keys.has('d')
-
-      const x = (right ? 1 : 0) - (left ? 1 : 0)
-      const y = (down ? 1 : 0) - (up ? 1 : 0)
-      if (x === 0 && y === 0) {
-        return null
-      }
-      return { x: Math.sign(x), y: Math.sign(y) }
-    }
-
-    const beginStepIfPossible = (timestamp: number) => {
-      if (animationRef.current || !activeDirectionRef.current) {
-        return
-      }
-      if (timestamp - lastStepAtRef.current < REPEAT_DELAY_MS) {
-        return
-      }
-
-      const current = selfPositionRef.current
-      const target = clampPosition({
-        x: current.x + activeDirectionRef.current.x,
-        y: current.y + activeDirectionRef.current.y,
-      }, WORLD)
-      if (target.x === current.x && target.y === current.y) {
-        return
-      }
-      if (occupiedTiles.has(tileKey(target))) {
-        return
-      }
-      const terrainType = terrainByTile.get(tileKey(target)) ?? 'grass'
-      if (!isWalkable(terrainType)) {
-        return
-      }
-
-      animationRef.current = {
-        startAt: timestamp,
-        from: selfRenderPositionRef.current,
-        to: target,
-        durationMs: getStepDurationMs(terrainType),
-      }
-      lastStepAtRef.current = timestamp
-    }
-
-    const tick = (timestamp: number) => {
-      beginStepIfPossible(timestamp)
-
-      if (animationRef.current) {
-        const progress = Math.min(
-          (timestamp - animationRef.current.startAt) / animationRef.current.durationMs,
-          1,
-        )
-        const nextRenderPosition = {
-          x: animationRef.current.from.x + (animationRef.current.to.x - animationRef.current.from.x) * progress,
-          y: animationRef.current.from.y + (animationRef.current.to.y - animationRef.current.from.y) * progress,
-        }
-        selfRenderPositionRef.current = nextRenderPosition
-        setSelfRenderPosition(nextRenderPosition)
-
-        if (progress >= 1) {
-          selfPositionRef.current = animationRef.current.to
-          selfRenderPositionRef.current = animationRef.current.to
-          setSelfPosition(animationRef.current.to)
-          setSelfRenderPosition(animationRef.current.to)
-          animationRef.current = null
-        }
-      }
-
-      animationFrameIdRef.current = window.requestAnimationFrame(tick)
-    }
-
-    const handleKeyDown = (event: KeyboardEvent) => {
-      const key = event.key.length === 1 ? event.key.toLowerCase() : event.key
-      const delta = MOVE_KEYS[key]
-      if (!delta) {
-        return
-      }
-      event.preventDefault()
-      activeKeysRef.current.add(key)
-      activeDirectionRef.current = computeDirection()
-    }
-
-    const handleKeyUp = (event: KeyboardEvent) => {
-      const key = event.key.length === 1 ? event.key.toLowerCase() : event.key
-      if (!MOVE_KEYS[key]) {
-        return
-      }
-      activeKeysRef.current.delete(key)
-      activeDirectionRef.current = computeDirection()
-    }
-
-    const handleBlur = () => {
-      activeKeysRef.current.clear()
-      activeDirectionRef.current = null
-    }
-
-    animationFrameIdRef.current = window.requestAnimationFrame(tick)
-    window.addEventListener('keydown', handleKeyDown)
-    window.addEventListener('keyup', handleKeyUp)
-    window.addEventListener('blur', handleBlur)
-=======
     const api = new WorldSocketApi(worldWSURL)
     const removeKeyboard = api.bindKeyboardInput(window)
     const unsubscribe = api.subscribe((event) => {
@@ -544,7 +365,6 @@ export function WorldPage() {
     })
 
     api.connect()
->>>>>>> d88b401ac60dbb5d51bc7315cb8cd3cfa5c27b1b
 
     return () => {
       unsubscribe()
@@ -552,6 +372,40 @@ export function WorldPage() {
       api.disconnect()
     }
   }, [worldWSURL])
+
+  useEffect(() => {
+    const music = new Audio(backgroundMusic)
+    music.loop = true
+    music.preload = 'auto'
+    musicRef.current = music
+
+    const startPlayback = () => {
+      void music.play().catch(() => {})
+    }
+
+    startPlayback()
+    window.addEventListener('pointerdown', startPlayback, { once: true })
+    window.addEventListener('keydown', startPlayback, { once: true })
+
+    return () => {
+      window.removeEventListener('pointerdown', startPlayback)
+      window.removeEventListener('keydown', startPlayback)
+      music.pause()
+      musicRef.current = null
+    }
+  }, [])
+
+  useEffect(() => {
+    const music = musicRef.current
+    if (!music) {
+      return
+    }
+    music.muted = musicMuted
+    music.volume = Math.max(0, Math.min(musicVolume, 1))
+    if (!musicMuted) {
+      void music.play().catch(() => {})
+    }
+  }, [musicMuted, musicVolume])
 
   const selfPlayer = useMemo(() => {
     if (!selfPlayerId) {
@@ -608,9 +462,6 @@ export function WorldPage() {
       <section className="world-main">
         <header className="world-header">
           <h1>CS Term Fighter World</h1>
-<<<<<<< HEAD
-          <p>Move with WASD or arrows.</p>
-=======
           <p>
             Backend-authoritative navigation (WASD/arrows). Connection: <strong>{presence}</strong>
             {worldId ? (
@@ -621,7 +472,6 @@ export function WorldPage() {
             ) : null}
             {' '}| Tick: {worldTick}
           </p>
->>>>>>> d88b401ac60dbb5d51bc7315cb8cd3cfa5c27b1b
           <p>
             Current player:{' '}
             <code>{(selfPlayer?.id ?? requestedPlayerId) || '(auto-assigned by server)'}</code>
@@ -648,10 +498,9 @@ export function WorldPage() {
           )}
           {battleError ? <p className="player-panel-muted">Battle init error: {battleError}</p> : null}
         </header>
-<<<<<<< HEAD
         <div className="world-canvas-shell">
           <WorldCanvas
-            world={WORLD}
+            world={world}
             terrain={terrain}
             players={players}
             selectedPlayerId={selectedPlayerId}
@@ -662,15 +511,22 @@ export function WorldPage() {
 
       <aside className="world-sidebar">
         <div className="world-sidebar-top">
-          <PlayerInfoPanel
-            selfPlayer={selfPlayer}
-            inspectedPlayer={selectedPlayer}
-            proximityTarget={nearbyPlayer}
-            isCreatingBattle={isCreatingBattle}
-            onInviteToBattle={handleInviteToBattle}
-            world={WORLD}
-            terrain={terrain}
-          />
+          {selfPlayer ? (
+            <PlayerInfoPanel
+              selfPlayer={selfPlayer}
+              inspectedPlayer={selectedPlayer}
+              proximityTarget={nearbyPlayer}
+              isCreatingBattle={isCreatingBattle}
+              onInviteToBattle={handleInviteToBattle}
+              world={world}
+              terrain={terrain}
+            />
+          ) : (
+            <aside className="player-panel">
+              <h2>Your Player</h2>
+              <p className="player-panel-muted">Waiting for player join confirmation from world server...</p>
+            </aside>
+          )}
         </div>
         <div className="world-sidebar-bottom">
           <InventoryPanel terms={MOCK_OWNED_TERMS} />
@@ -723,30 +579,6 @@ export function WorldPage() {
           </label>
         </div>
       ) : null}
-=======
-        <WorldCanvas
-          world={world}
-          terrain={terrain}
-          players={players}
-          selectedPlayerId={selectedPlayerId}
-          onPlayerClick={(player) => setSelectedPlayerId(player && !player.isSelf ? player.id : null)}
-        />
-      </section>
-      {selfPlayer ? (
-        <PlayerInfoPanel
-          selfPlayer={selfPlayer}
-          inspectedPlayer={selectedPlayer}
-          proximityTarget={nearbyPlayer}
-          isCreatingBattle={isCreatingBattle}
-          onInviteToBattle={handleInviteToBattle}
-        />
-      ) : (
-        <aside className="player-panel">
-          <h2>Your Player</h2>
-          <p className="player-panel-muted">Waiting for player join confirmation from world server...</p>
-        </aside>
-      )}
->>>>>>> d88b401ac60dbb5d51bc7315cb8cd3cfa5c27b1b
     </main>
   )
 }
