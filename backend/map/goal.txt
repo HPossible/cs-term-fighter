@@ -1,0 +1,7 @@
+Work dependency:
+    1. Login portion should implement the logic of HTTPS request to socket upgrade. 
+    Map backend then proceed to use the socket for communciating with frontend.
+
+1. Game interaction logic (With in certain distance, initiate battle request/prompt)
+2. Game interaction logic (Each grass has a probability of spawning a pokemon, automatically brings in to fight)
+3. Stress testing of multiple player
