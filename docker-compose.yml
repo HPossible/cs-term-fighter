@@ -52,7 +52,8 @@ services:
 
   world-server:
     build:
-      context: ./world-server
+      context: .
+      dockerfile: world-server/Dockerfile
     restart: unless-stopped
     depends_on:
       redis:
@@ -63,6 +64,8 @@ services:
       WORLD_ID: world-1
       WORLD_WIDTH: "100"
       WORLD_HEIGHT: "100"
+      WORLD_MAP_FILE: /app/assets/map.txt
+      WORLD_TICK_MS: "120"
     ports:
       - "8080:8080"
 

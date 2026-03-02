@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { InventoryPanel } from '../components/world/InventoryDrawer'
 import { PlayerInfoPanel } from '../components/world/PlayerInfoPanel'
@@ -13,25 +13,44 @@ import pythonIcon from '../assets/terms/python.png'
 import reactIcon from '../assets/terms/react.png'
 import recursionIcon from '../assets/terms/recursion.png'
 import { createDevBattle } from '../lib/battleApi'
+import { generateTerrain } from '../lib/worldLogic'
 import {
-  clampPosition,
-  generateTerrain,
-  getStepDurationMs,
-  isWalkable,
-  tileKey,
-} from '../lib/worldLogic'
+  WorldSocketApi,
+  defaultWorldSocketURL,
+  type SnapshotPlayer,
+  type WorldMapState,
+} from '../lib/worldSocketApi'
 import '../styles/world.css'
+<<<<<<< HEAD
 import type { OwnedTermInventoryEntry } from '../types/inventory'
 import type { GridPosition, TileType, WorldConfig, WorldPlayer } from '../types/world'
 
 const WORLD: WorldConfig = {
   width: 351,
   height: 210,
+=======
+import type { TerrainTile, WorldConfig, WorldPlayer } from '../types/world'
+
+const FALLBACK_WORLD: WorldConfig = {
+  width: 40,
+  height: 24,
+>>>>>>> d88b401ac60dbb5d51bc7315cb8cd3cfa5c27b1b
   tileSize: 28,
 }
 
-const REPEAT_DELAY_MS = 80
+const RENDER_TILE_SIZE = 28
 const BATTLE_PROXIMITY_TILES = 2
+
+function mapCharToTileType(ch: string): TerrainTile['type'] {
+  if (ch === '#') return 'tree'
+  if (ch === '~') return 'water'
+  if (ch === '.') return 'path'
+  if (ch === 'G') return 'tall_grass'
+  if (ch === 'H') return 'path'
+  if (ch === 'D') return 'path'
+  if (ch === 'S') return 'path'
+  return 'grass'
+}
 
 type DevParticipant = {
   id: string
@@ -39,7 +58,6 @@ type DevParticipant = {
   elo: number
   avatarUrl: string
   color: string
-  spawn: GridPosition
 }
 
 const DEV_PARTICIPANTS: DevParticipant[] = [
@@ -49,7 +67,6 @@ const DEV_PARTICIPANTS: DevParticipant[] = [
     elo: 1200,
     avatarUrl: '/avatars/kelvin.png',
     color: '#22d3ee',
-    spawn: { x: 4, y: 11 },
   },
   {
     id: '22222222-2222-2222-2222-222222222222',
@@ -57,20 +74,15 @@ const DEV_PARTICIPANTS: DevParticipant[] = [
     elo: 1200,
     avatarUrl: '/avatars/andy.png',
     color: '#fb7185',
-    spawn: { x: 20, y: 10 },
   },
 ]
 
-const MOVE_KEYS: Record<string, GridPosition> = {
-  ArrowUp: { x: 0, y: -1 },
-  ArrowDown: { x: 0, y: 1 },
-  ArrowLeft: { x: -1, y: 0 },
-  ArrowRight: { x: 1, y: 0 },
-  w: { x: 0, y: -1 },
-  s: { x: 0, y: 1 },
-  a: { x: -1, y: 0 },
-  d: { x: 1, y: 0 },
-}
+const DEFAULT_ELO = 1200
+const DEFAULT_AVATAR = '/avatars/placeholder.png'
+
+type PresenceState = 'connecting' | 'connected' | 'closed'
+
+const DEV_PROFILE_BY_ID = new Map(DEV_PARTICIPANTS.map((participant) => [participant.id, participant]))
 
 const MOCK_OWNED_TERMS: OwnedTermInventoryEntry[] = [
   {
@@ -201,19 +213,25 @@ export function WorldPage() {
   const [searchParams] = useSearchParams()
   const navigate = useNavigate()
 
-  const requestedUserID = searchParams.get('userId') ?? ''
-  const selfProfile = useMemo(
-    () => DEV_PARTICIPANTS.find((participant) => participant.id === requestedUserID) ?? DEV_PARTICIPANTS[0],
-    [requestedUserID],
-  )
+  const requestedUserId = searchParams.get('userId') ?? ''
+  const requestedPlayerId = useMemo(() => requestedUserId.trim(), [requestedUserId])
+  const worldWSURL = useMemo(() => {
+    const baseURL = defaultWorldSocketURL()
+    if (requestedPlayerId.length === 0) {
+      return baseURL
+    }
 
-  const remoteProfiles = useMemo(
-    () => DEV_PARTICIPANTS.filter((participant) => participant.id !== selfProfile.id),
-    [selfProfile.id],
-  )
+    const separator = baseURL.includes('?') ? '&' : '?'
+    return `${baseURL}${separator}playerId=${encodeURIComponent(requestedPlayerId)}`
+  }, [requestedPlayerId])
 
-  const [selfPosition, setSelfPosition] = useState<GridPosition>(selfProfile.spawn)
-  const [selfRenderPosition, setSelfRenderPosition] = useState<GridPosition>(selfProfile.spawn)
+  const [presence, setPresence] = useState<PresenceState>('connecting')
+  const [worldError, setWorldError] = useState<string | null>(null)
+  const [worldId, setWorldId] = useState<string>('')
+  const [worldTick, setWorldTick] = useState<number>(0)
+  const [worldMap, setWorldMap] = useState<WorldMapState | null>(null)
+  const [snapshotPlayers, setSnapshotPlayers] = useState<SnapshotPlayer[]>([])
+  const [selfPlayerId, setSelfPlayerId] = useState<string | null>(null)
   const [selectedPlayerId, setSelectedPlayerId] = useState<string | null>(null)
   const [isCreatingBattle, setIsCreatingBattle] = useState(false)
   const [battleError, setBattleError] = useState<string | null>(null)
@@ -221,6 +239,7 @@ export function WorldPage() {
   const [musicMuted, setMusicMuted] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
 
+<<<<<<< HEAD
   const musicRef = useRef<HTMLAudioElement | null>(null)
   const selfPositionRef = useRef<GridPosition>(selfProfile.spawn)
   const selfRenderPositionRef = useRef<GridPosition>(selfProfile.spawn)
@@ -240,35 +259,97 @@ export function WorldPage() {
     const map = new Map<string, TileType>()
     for (const tile of terrain) {
       map.set(`${tile.x},${tile.y}`, tile.type)
+=======
+  const world = useMemo<WorldConfig>(() => {
+    if (!worldMap) {
+      return FALLBACK_WORLD
+>>>>>>> d88b401ac60dbb5d51bc7315cb8cd3cfa5c27b1b
     }
-    return map
-  }, [terrain])
+    return {
+      width: worldMap.width,
+      height: worldMap.height,
+      tileSize: RENDER_TILE_SIZE,
+    }
+  }, [worldMap])
 
-  const remotePlayers = useMemo<WorldPlayer[]>(() => {
-    return remoteProfiles.map((profile) => ({
-      id: profile.id,
-      username: profile.username,
-      elo: profile.elo,
-      avatarUrl: profile.avatarUrl,
-      color: profile.color,
-      position: profile.spawn,
-    }))
-  }, [remoteProfiles])
+  const terrain = useMemo<TerrainTile[]>(() => {
+    if (!worldMap) {
+      return generateTerrain(FALLBACK_WORLD)
+    }
+    if (Array.isArray(worldMap.rows) && worldMap.rows.length === worldMap.height) {
+      const tiles: TerrainTile[] = []
+      for (let y = 0; y < worldMap.height; y += 1) {
+        const row = worldMap.rows[y] ?? ''
+        for (let x = 0; x < worldMap.width; x += 1) {
+          const ch = x < row.length ? row[x] : '#'
+          tiles.push({ x, y, type: mapCharToTileType(ch) })
+        }
+      }
+      return tiles
+    }
+    const tiles: TerrainTile[] = []
+    for (let y = 0; y < worldMap.height; y += 1) {
+      for (let x = 0; x < worldMap.width; x += 1) {
+        const index = y * worldMap.width + x
+        const walkable = Boolean(worldMap.walkable[index])
+        tiles.push({ x, y, type: walkable ? 'grass' : 'tree' })
+      }
+    }
+    return tiles
+  }, [worldMap])
 
-  const occupiedTiles = useMemo(() => {
-    return new Set(remotePlayers.map((player) => tileKey(player.position)))
-  }, [remotePlayers])
+  const mapText = useMemo(() => {
+    if (!worldMap) {
+      return null
+    }
+    if (typeof worldMap.text === 'string' && worldMap.text.length > 0) {
+      return worldMap.text
+    }
+    if (!Array.isArray(worldMap.rows) || worldMap.rows.length !== worldMap.height) {
+      return null
+    }
+    return `${worldMap.width}\n${worldMap.height}\n${worldMap.tileSize}\n${worldMap.rows.join('\n')}\n`
+  }, [worldMap])
+
+  const players = useMemo<WorldPlayer[]>(() => {
+    return snapshotPlayers.map((playerState) => {
+      const profile = resolveDisplayProfile(playerState.id)
+      return {
+        id: playerState.id,
+        username: profile.username,
+        elo: profile.elo,
+        avatarUrl: profile.avatarUrl,
+        color: profile.color,
+        position: playerState.tile,
+        renderPosition: playerState.tile,
+        isSelf: selfPlayerId !== null && playerState.id === selfPlayerId,
+      }
+    })
+  }, [selfPlayerId, snapshotPlayers])
 
   useEffect(() => {
-    setSelfPosition(selfProfile.spawn)
-    setSelfRenderPosition(selfProfile.spawn)
-    selfPositionRef.current = selfProfile.spawn
-    selfRenderPositionRef.current = selfProfile.spawn
+    if (!selectedPlayerId) {
+      return
+    }
+    const selectedStillExists = players.some((player) => player.id === selectedPlayerId && !player.isSelf)
+    if (!selectedStillExists) {
+      setSelectedPlayerId(null)
+    }
+  }, [players, selectedPlayerId])
+
+  useEffect(() => {
+    setPresence('connecting')
+    setWorldError(null)
+    setWorldId('')
+    setWorldTick(0)
+    setWorldMap(null)
+    setSnapshotPlayers([])
+    setSelfPlayerId(null)
     setSelectedPlayerId(null)
     setBattleError(null)
     setIsCreatingBattle(false)
-  }, [selfProfile])
 
+<<<<<<< HEAD
   useEffect(() => {
     selfPositionRef.current = selfPosition
   }, [selfPosition])
@@ -416,43 +497,83 @@ export function WorldPage() {
     window.addEventListener('keydown', handleKeyDown)
     window.addEventListener('keyup', handleKeyUp)
     window.addEventListener('blur', handleBlur)
+=======
+    const api = new WorldSocketApi(worldWSURL)
+    const removeKeyboard = api.bindKeyboardInput(window)
+    const unsubscribe = api.subscribe((event) => {
+      switch (event.type) {
+        case 'open':
+          setPresence('connecting')
+          return
+        case 'closed':
+          setPresence('closed')
+          return
+        case 'error':
+          setWorldError(event.error)
+          return
+        case 'connected':
+          setPresence('connected')
+          setWorldId(event.worldId)
+          if (event.map) {
+            setWorldMap(event.map)
+          }
+          return
+        case 'player_added':
+          setSelfPlayerId(event.playerId)
+          if (event.map) {
+            setWorldMap(event.map)
+          }
+          const addedPlayer = event.player
+          if (addedPlayer) {
+            setSnapshotPlayers((prev) => upsertSnapshotPlayer(prev, addedPlayer))
+          }
+          return
+        case 'player_disconnected':
+          setSelfPlayerId(null)
+          return
+        case 'world_tick':
+          setWorldTick(event.tick)
+          if (event.map) {
+            setWorldMap(event.map)
+          }
+          if (event.snapshot) {
+            setSnapshotPlayers(event.snapshot.players)
+          }
+          return
+      }
+    })
+
+    api.connect()
+>>>>>>> d88b401ac60dbb5d51bc7315cb8cd3cfa5c27b1b
 
     return () => {
-      window.removeEventListener('keydown', handleKeyDown)
-      window.removeEventListener('keyup', handleKeyUp)
-      window.removeEventListener('blur', handleBlur)
-      window.cancelAnimationFrame(animationFrameIdRef.current)
+      unsubscribe()
+      removeKeyboard()
+      api.disconnect()
     }
-  }, [occupiedTiles, terrainByTile])
+  }, [worldWSURL])
 
-  const players = useMemo<WorldPlayer[]>(() => {
-    return [
-      {
-        id: selfProfile.id,
-        username: selfProfile.username,
-        elo: selfProfile.elo,
-        avatarUrl: selfProfile.avatarUrl,
-        color: selfProfile.color,
-        position: selfPosition,
-        renderPosition: selfRenderPosition,
-        isSelf: true,
-      },
-      ...remotePlayers,
-    ]
-  }, [selfPosition, selfRenderPosition, selfProfile, remotePlayers])
+  const selfPlayer = useMemo(() => {
+    if (!selfPlayerId) {
+      return null
+    }
+    return players.find((player) => player.id === selfPlayerId) ?? null
+  }, [players, selfPlayerId])
 
   const selectedPlayer = selectedPlayerId
     ? players.find((player) => player.id === selectedPlayerId && !player.isSelf) ?? null
     : null
-  const selfPlayer = players.find((player) => player.isSelf) ?? null
 
   const nearbyPlayer = useMemo(() => {
+    if (!selfPlayer) {
+      return null
+    }
     let nearest: { player: WorldPlayer; distance: number } | null = null
     for (const player of players) {
       if (player.isSelf) {
         continue
       }
-      const distance = Math.hypot(selfPosition.x - player.position.x, selfPosition.y - player.position.y)
+      const distance = Math.hypot(selfPlayer.position.x - player.position.x, selfPlayer.position.y - player.position.y)
       if (distance > BATTLE_PROXIMITY_TILES) {
         continue
       }
@@ -461,18 +582,18 @@ export function WorldPage() {
       }
     }
     return nearest?.player ?? null
-  }, [players, selfPosition.x, selfPosition.y])
+  }, [players, selfPlayer])
 
   const handleInviteToBattle = () => {
-    if (!nearbyPlayer || isCreatingBattle) {
+    if (!selfPlayer || !nearbyPlayer || isCreatingBattle) {
       return
     }
     setIsCreatingBattle(true)
     setBattleError(null)
 
-    createDevBattle(selfProfile.id, nearbyPlayer.id)
+    createDevBattle(selfPlayer.id, nearbyPlayer.id)
       .then((result) => {
-        navigate(`/battle/${result.battleId}?userId=${encodeURIComponent(selfProfile.id)}`)
+        navigate(`/battle/${result.battleId}?userId=${encodeURIComponent(selfPlayer.id)}`)
       })
       .catch((error) => {
         setBattleError(error instanceof Error ? error.message : 'Failed to initialize battle')
@@ -482,19 +603,42 @@ export function WorldPage() {
       })
   }
 
-  if (!selfPlayer) {
-    return null
-  }
-
   return (
     <main className="world-layout">
       <section className="world-main">
         <header className="world-header">
           <h1>CS Term Fighter World</h1>
+<<<<<<< HEAD
           <p>Move with WASD or arrows.</p>
+=======
           <p>
-            Current player: <code>{selfProfile.id}</code>
+            Backend-authoritative navigation (WASD/arrows). Connection: <strong>{presence}</strong>
+            {worldId ? (
+              <>
+                {' '}
+                | World: <code>{worldId}</code>
+              </>
+            ) : null}
+            {' '}| Tick: {worldTick}
           </p>
+>>>>>>> d88b401ac60dbb5d51bc7315cb8cd3cfa5c27b1b
+          <p>
+            Current player:{' '}
+            <code>{(selfPlayer?.id ?? requestedPlayerId) || '(auto-assigned by server)'}</code>
+            {selfPlayer ? (
+              <>
+                {' '}| Position: ({selfPlayer.position.x}, {selfPlayer.position.y})
+              </>
+            ) : null}
+          </p>
+          <p>World websocket: <code>{worldWSURL}</code></p>
+          {mapText ? (
+            <details className="world-map-text">
+              <summary>Server map.txt payload</summary>
+              <pre>{mapText}</pre>
+            </details>
+          ) : null}
+          {worldError ? <p className="player-panel-muted">World connection error: {worldError}</p> : null}
           {nearbyPlayer ? (
             <p>
               Nearby opponent detected: <strong>{nearbyPlayer.username}</strong>
@@ -504,6 +648,7 @@ export function WorldPage() {
           )}
           {battleError ? <p className="player-panel-muted">Battle init error: {battleError}</p> : null}
         </header>
+<<<<<<< HEAD
         <div className="world-canvas-shell">
           <WorldCanvas
             world={WORLD}
@@ -578,6 +723,70 @@ export function WorldPage() {
           </label>
         </div>
       ) : null}
+=======
+        <WorldCanvas
+          world={world}
+          terrain={terrain}
+          players={players}
+          selectedPlayerId={selectedPlayerId}
+          onPlayerClick={(player) => setSelectedPlayerId(player && !player.isSelf ? player.id : null)}
+        />
+      </section>
+      {selfPlayer ? (
+        <PlayerInfoPanel
+          selfPlayer={selfPlayer}
+          inspectedPlayer={selectedPlayer}
+          proximityTarget={nearbyPlayer}
+          isCreatingBattle={isCreatingBattle}
+          onInviteToBattle={handleInviteToBattle}
+        />
+      ) : (
+        <aside className="player-panel">
+          <h2>Your Player</h2>
+          <p className="player-panel-muted">Waiting for player join confirmation from world server...</p>
+        </aside>
+      )}
+>>>>>>> d88b401ac60dbb5d51bc7315cb8cd3cfa5c27b1b
     </main>
   )
+}
+
+function upsertSnapshotPlayer(players: SnapshotPlayer[], player: SnapshotPlayer): SnapshotPlayer[] {
+  const next = players.filter((entry) => entry.id !== player.id)
+  next.push(player)
+  return next
+}
+
+function resolveDisplayProfile(id: string): DevParticipant {
+  const known = DEV_PROFILE_BY_ID.get(id)
+  if (known) {
+    return known
+  }
+
+  return {
+    id,
+    username: shortNameFromID(id),
+    elo: DEFAULT_ELO,
+    avatarUrl: DEFAULT_AVATAR,
+    color: colorFromID(id),
+  }
+}
+
+function shortNameFromID(id: string): string {
+  if (id.length === 0) {
+    return 'guest'
+  }
+  if (id.length <= 10) {
+    return id
+  }
+  return `${id.slice(0, 8)}...`
+}
+
+function colorFromID(id: string): string {
+  let hash = 0
+  for (let i = 0; i < id.length; i += 1) {
+    hash = (hash * 31 + id.charCodeAt(i)) >>> 0
+  }
+  const hue = hash % 360
+  return `hsl(${hue}, 70%, 60%)`
 }
