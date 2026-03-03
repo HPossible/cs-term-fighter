@@ -50,10 +50,11 @@ type tickCandidate struct {
 
 // DynamicMap owns runtime (non-persistent) world state.
 type DynamicMap struct {
-	players   map[string]*dynamicPlayer
-	occupancy map[TilePos]string
-	tick      uint64
-	updatedAt time.Time
+	players    map[string]*dynamicPlayer
+	occupancy  map[TilePos]string
+	encounters []EncounterTemplate
+	tick       uint64
+	updatedAt  time.Time
 }
 
 func NewDynamicMap(now time.Time) *DynamicMap {
@@ -61,9 +62,10 @@ func NewDynamicMap(now time.Time) *DynamicMap {
 		now = time.Now()
 	}
 	return &DynamicMap{
-		players:   make(map[string]*dynamicPlayer),
-		occupancy: make(map[TilePos]string),
-		updatedAt: now,
+		players:    make(map[string]*dynamicPlayer),
+		occupancy:  make(map[TilePos]string),
+		encounters: loadDefaultEncounterTemplates(),
+		updatedAt:  now,
 	}
 }
 
@@ -127,6 +129,21 @@ func (m *DynamicMap) GetPlayer(id string) (PlayerState, bool) {
 
 func (m *DynamicMap) Snapshot() WorldSnapshot {
 	return m.snapshot()
+}
+
+// Encounters returns a copy of encounter templates loaded into runtime state.
+func (m *DynamicMap) Encounters() []EncounterTemplate {
+	if len(m.encounters) == 0 {
+		return nil
+	}
+
+	out := make([]EncounterTemplate, 0, len(m.encounters))
+	for _, encounter := range m.encounters {
+		cloned := encounter
+		cloned.Moves = append([]string(nil), encounter.Moves...)
+		out = append(out, cloned)
+	}
+	return out
 }
 
 func (m *DynamicMap) Tick(dt float64, step DynamicStepFn) (tick uint64, updatedAt time.Time, updates []PlayerTickUpdate, snapshot WorldSnapshot) {

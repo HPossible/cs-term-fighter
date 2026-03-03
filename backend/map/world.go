@@ -156,6 +156,13 @@ func (w *AuthoritativeWorld) Snapshot() WorldSnapshot {
 	return w.dynamic.Snapshot()
 }
 
+// EncounterTemplates returns encounter archetypes loaded into runtime state.
+func (w *AuthoritativeWorld) EncounterTemplates() []EncounterTemplate {
+	w.mu.RLock()
+	defer w.mu.RUnlock()
+	return w.dynamic.Encounters()
+}
+
 // Tick advances every player by dt seconds using server-authoritative movement.
 func (w *AuthoritativeWorld) Tick(dt float64) TickResult {
 	w.mu.Lock()
