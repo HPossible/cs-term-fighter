@@ -27,6 +27,11 @@ type EncounterTemplate struct {
 	Moves []string
 }
 
+func loadDefaultEncountersAndSpecies() ([]EncounterTemplate, []string) {
+	templates := loadDefaultEncounterTemplates()
+	return templates, speciesFromEncounterTemplates(templates)
+}
+
 func loadDefaultEncounterTemplates() []EncounterTemplate {
 	for _, path := range defaultEncounterAssetCandidates {
 		templates, err := loadEncounterTemplatesFromFile(path)
@@ -37,6 +42,9 @@ func loadDefaultEncounterTemplates() []EncounterTemplate {
 	return nil
 }
 
+// loadEncounterTemplatesFromFile parses one encounter per non-empty, non-comment line and
+// returns []EncounterTemplate (list of EncounterTemplate) in file order:
+// EncounterTemplate type: {Name string, Level int, MaxHP int, Power int, Moves []string}.
 func loadEncounterTemplatesFromFile(path string) ([]EncounterTemplate, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -129,4 +137,25 @@ func parseEncounterMoves(raw string) []string {
 		moves = append(moves, move)
 	}
 	return moves
+}
+
+func speciesFromEncounterTemplates(templates []EncounterTemplate) []string {
+	if len(templates) == 0 {
+		return nil
+	}
+
+	seen := make(map[string]struct{}, len(templates))
+	species := make([]string, 0, len(templates))
+	for _, template := range templates {
+		name := strings.TrimSpace(template.Name)
+		if name == "" {
+			continue
+		}
+		if _, exists := seen[name]; exists {
+			continue
+		}
+		seen[name] = struct{}{}
+		species = append(species, name)
+	}
+	return species
 }

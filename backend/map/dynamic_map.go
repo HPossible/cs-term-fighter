@@ -1,7 +1,11 @@
 package gamemap
 
 import (
+	"container/heap"
 	"errors"
+	"fmt"
+	"log"
+	"math/rand"
 	"sort"
 	"time"
 )
@@ -48,24 +52,66 @@ type tickCandidate struct {
 	update PlayerTickUpdate
 }
 
+// WildPokemon is one active encounter entity placed on the world grid.
+type WildPokemon struct {
+	ID      string
+	Species string
+	Tile    TilePos
+}
+
+// WildEncounter records a collision between a player and a wild pokemon.
+type WildEncounter struct {
+	PlayerID string
+	Pokemon  WildPokemon
+}
+
+type wildRespawnHeap []time.Duration
+
+func (h wildRespawnHeap) Len() int            { return len(h) }
+func (h wildRespawnHeap) Less(i, j int) bool  { return h[i] < h[j] }
+func (h wildRespawnHeap) Swap(i, j int)       { h[i], h[j] = h[j], h[i] }
+func (h *wildRespawnHeap) Push(x interface{}) { *h = append(*h, x.(time.Duration)) }
+func (h *wildRespawnHeap) Pop() interface{} {
+	old := *h
+	n := len(old)
+	x := old[n-1]
+	*h = old[:n-1]
+	return x
+}
+
 // DynamicMap owns runtime (non-persistent) world state.
 type DynamicMap struct {
-	players    map[string]*dynamicPlayer
-	occupancy  map[TilePos]string
-	encounters []EncounterTemplate
-	tick       uint64
-	updatedAt  time.Time
+	players        map[string]*dynamicPlayer
+	occupancy      map[TilePos]string
+	encounters     []EncounterTemplate
+	wildPokemons   map[string]WildPokemon // Tracks all current pokemons on map
+	wildByTile     map[TilePos]string     // Allows O(1) lookup for pokemon occupancy by tile
+	wildSpecies    []string
+	maxWildPokemon int
+	wildRespawnMin time.Duration
+	wildRespawnMax time.Duration
+	wildRespawnAt  wildRespawnHeap
+	wildSeq        uint64
+	rng            *rand.Rand
+	elapsed        time.Duration
+	tick           uint64
+	updatedAt      time.Time
 }
 
 func NewDynamicMap(now time.Time) *DynamicMap {
 	if now.IsZero() {
 		now = time.Now()
 	}
+	encounters, species := loadDefaultEncountersAndSpecies()
 	return &DynamicMap{
-		players:    make(map[string]*dynamicPlayer),
-		occupancy:  make(map[TilePos]string),
-		encounters: loadDefaultEncounterTemplates(),
-		updatedAt:  now,
+		players:      make(map[string]*dynamicPlayer),
+		occupancy:    make(map[TilePos]string),
+		encounters:   encounters,
+		wildPokemons: make(map[string]WildPokemon),
+		wildByTile:   make(map[TilePos]string),
+		wildSpecies:  species,
+		rng:          rand.New(rand.NewSource(time.Now().UnixNano())),
+		updatedAt:    now,
 	}
 }
 
@@ -146,6 +192,62 @@ func (m *DynamicMap) Encounters() []EncounterTemplate {
 	return out
 }
 
+// ConfigureWildPokemons sets active wild-pokemon runtime behavior.
+func (m *DynamicMap) ConfigureWildPokemons(maxActive int, respawnMin, respawnMax time.Duration, rng *rand.Rand) {
+	if maxActive < 0 {
+		maxActive = 0
+	}
+	if respawnMin < 0 {
+		respawnMin = 0
+	}
+	if respawnMax < respawnMin {
+		respawnMax = respawnMin
+	}
+	if rng != nil {
+		m.rng = rng
+	} else if m.rng == nil {
+		m.rng = rand.New(rand.NewSource(time.Now().UnixNano()))
+	}
+
+	m.maxWildPokemon = maxActive
+	m.wildRespawnMin = respawnMin
+	m.wildRespawnMax = respawnMax
+
+	if m.maxWildPokemon == 0 {
+		m.wildPokemons = make(map[string]WildPokemon)
+		m.wildByTile = make(map[TilePos]string)
+		m.wildRespawnAt = nil
+	}
+}
+
+// wildPokemonsSnapshot returns active wild pokemons sorted by ID.
+// This is then collected by the world tick function to return TickResult
+func (m *DynamicMap) wildPokemonsSnapshot() []WildPokemon {
+	if len(m.wildPokemons) == 0 {
+		return nil
+	}
+
+	ids := make([]string, 0, len(m.wildPokemons))
+	for id := range m.wildPokemons {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+
+	pokemons := make([]WildPokemon, 0, len(ids))
+	for _, id := range ids {
+		pokemons = append(pokemons, m.wildPokemons[id])
+	}
+	return pokemons
+}
+
+// ProcessWildPokemons resolves collisions and performs delayed wild-pokemon respawns.
+func (m *DynamicMap) ProcessWildPokemons(updates []PlayerTickUpdate, walkableTiles []TilePos) []WildEncounter {
+	encounters := m.captureWildPokemonCollisions(updates)
+	m.scheduleWildRespawns(len(encounters))
+	m.respawnDueWildPokemons(walkableTiles)
+	return encounters
+}
+
 func (m *DynamicMap) Tick(dt float64, step DynamicStepFn) (tick uint64, updatedAt time.Time, updates []PlayerTickUpdate, snapshot WorldSnapshot) {
 	ids := m.sortedPlayerIDs()
 	candidates := make(map[string]tickCandidate, len(ids))
@@ -204,6 +306,9 @@ func (m *DynamicMap) Tick(dt float64, step DynamicStepFn) (tick uint64, updatedA
 	}
 
 	m.tick++
+	if dt > 0 {
+		m.elapsed += time.Duration(dt * float64(time.Second))
+	}
 	now := time.Now()
 	m.updatedAt = now
 	for _, id := range ids {
@@ -213,6 +318,122 @@ func (m *DynamicMap) Tick(dt float64, step DynamicStepFn) (tick uint64, updatedA
 
 	snapshot = m.snapshot()
 	return m.tick, now, updates, snapshot
+}
+
+// Called in each tick iteration
+// Loop through all playerTickUpdate and see if the new updated position of player collide with a pokemon
+func (m *DynamicMap) captureWildPokemonCollisions(updates []PlayerTickUpdate) []WildEncounter {
+	if len(m.wildPokemons) == 0 {
+		return nil
+	}
+
+	encounters := make([]WildEncounter, 0, len(updates))
+	for _, update := range updates {
+		if !update.EnteredNewTile {
+			continue
+		}
+
+		pokemonID, ok := m.wildByTile[update.Tile]
+		if !ok {
+			continue
+		}
+
+		pokemon := m.wildPokemons[pokemonID]
+		delete(m.wildPokemons, pokemonID)
+		delete(m.wildByTile, update.Tile)
+		encounters = append(encounters, WildEncounter{
+			PlayerID: update.ID,
+			Pokemon:  pokemon,
+		})
+	}
+
+	return encounters
+}
+
+// Initial Wild Pokemons Spawn called when world is initialized.
+func (m *DynamicMap) seedInitialWildPokemons(walkableTiles []TilePos) {
+	if m.maxWildPokemon <= 0 {
+		log.Printf("world: seedInitialWildPokemons invalid maxWildPokemon=%d (must be > 0)", m.maxWildPokemon)
+		return
+	}
+	if len(m.wildPokemons) != 0 {
+		log.Printf("world: seedInitialWildPokemons expected 0 active wild pokemon at game start, found=%d", len(m.wildPokemons))
+		return
+	}
+	m.spawnWildPokemons(m.maxWildPokemon, walkableTiles)
+}
+
+func (m *DynamicMap) scheduleWildRespawns(count int) {
+	if count <= 0 || m.maxWildPokemon <= 0 {
+		return
+	}
+	for i := 0; i < count; i++ {
+		delay := m.wildRespawnMin
+		if m.wildRespawnMax > m.wildRespawnMin {
+			window := m.wildRespawnMax - m.wildRespawnMin
+			delay += time.Duration(m.rng.Int63n(int64(window) + 1))
+		}
+		heap.Push(&m.wildRespawnAt, m.elapsed+delay)
+	}
+}
+
+func (m *DynamicMap) respawnDueWildPokemons(walkableTiles []TilePos) {
+	for len(m.wildRespawnAt) > 0 && m.wildRespawnAt[0] <= m.elapsed {
+		heap.Pop(&m.wildRespawnAt)
+		// If pokemon limit reached, just skip 
+		if len(m.wildPokemons) >= m.maxWildPokemon {
+			continue
+		}
+		// Add the spawn plan back to schedule if spawn at curent moment fails
+		if m.spawnWildPokemons(1, walkableTiles) == 0 {
+			heap.Push(&m.wildRespawnAt, m.elapsed+time.Nanosecond)
+		}
+	}
+}
+
+// Current implementation spawn random species
+func (m *DynamicMap) spawnWildPokemons(count int, walkableTiles []TilePos) int {
+	if count <= 0 || m.maxWildPokemon <= 0 || len(m.wildSpecies) == 0 || len(walkableTiles) == 0 {
+		return 0
+	}
+	candidates := m.availableWildSpawnTiles(walkableTiles)
+	spawned := 0
+	for spawned < count && len(m.wildPokemons) < m.maxWildPokemon && len(candidates) > 0 {
+		tileIndex := m.rng.Intn(len(candidates))
+		tile := candidates[tileIndex]
+		// swap-remove to keep remaining candidates unique
+		candidates[tileIndex] = candidates[len(candidates)-1]
+		candidates = candidates[:len(candidates)-1]
+
+		species := m.wildSpecies[m.rng.Intn(len(m.wildSpecies))]
+		m.wildSeq++
+		pokemonID := fmt.Sprintf("wild-%d", m.wildSeq)
+		pokemon := WildPokemon{
+			ID:      pokemonID,
+			Species: species,
+			Tile:    tile,
+		}
+
+		m.wildPokemons[pokemonID] = pokemon
+		m.wildByTile[tile] = pokemonID
+		spawned++
+	}
+	return spawned
+}
+
+// Collect all position available for spawning pokemon
+func (m *DynamicMap) availableWildSpawnTiles(walkableTiles []TilePos) []TilePos {
+	candidates := make([]TilePos, 0, len(walkableTiles))
+	for _, tile := range walkableTiles {
+		if _, occupied := m.occupancy[tile]; occupied {
+			continue
+		}
+		if _, hasPokemon := m.wildByTile[tile]; hasPokemon {
+			continue
+		}
+		candidates = append(candidates, tile)
+	}
+	return candidates
 }
 
 func (m *DynamicMap) snapshot() WorldSnapshot {

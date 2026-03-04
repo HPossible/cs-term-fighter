@@ -10,11 +10,25 @@ import (
 
 // AuthoritativeWorldConfig configures server-side simulation.
 // The runtime is fully tile-based, so config is intentionally minimal.
-type AuthoritativeWorldConfig struct{}
+type AuthoritativeWorldConfig struct {
+	WildPokemonMaxActive  int
+	WildPokemonRespawnMin time.Duration
+	WildPokemonRespawnMax time.Duration
+	WildPokemonRNG        *rand.Rand
+}
 
 func (c AuthoritativeWorldConfig) normalize(m *StationaryMap) (AuthoritativeWorldConfig, error) {
 	if m == nil || m.W <= 0 || m.H <= 0 {
 		return c, errors.New("world: nil map")
+	}
+	if c.WildPokemonMaxActive < 0 {
+		return c, errors.New("world: WildPokemonMaxActive must be >= 0")
+	}
+	if c.WildPokemonRespawnMin < 0 {
+		return c, errors.New("world: WildPokemonRespawnMin must be >= 0")
+	}
+	if c.WildPokemonRespawnMax < c.WildPokemonRespawnMin {
+		return c, errors.New("world: WildPokemonRespawnMax must be >= WildPokemonRespawnMin")
 	}
 	return c, nil
 }
@@ -32,11 +46,13 @@ type PlayerTickUpdate struct {
 
 // TickResult contains the authoritative state transition for a single tick.
 type TickResult struct {
-	Tick      uint64
-	DT        float64
-	UpdatedAt time.Time
-	Updates   []PlayerTickUpdate
-	Snapshot  WorldSnapshot
+	Tick           uint64
+	DT             float64
+	UpdatedAt      time.Time
+	Updates        []PlayerTickUpdate
+	Snapshot       WorldSnapshot
+	WildEncounters []WildEncounter
+	WildPokemons   []WildPokemon
 }
 
 // AuthoritativeWorld composes persistent terrain (StationaryMap) with runtime state (DynamicMap).
@@ -65,11 +81,19 @@ func NewAuthoritativeWorldFromStationaryMap(sm *StationaryMap, cfg Authoritative
 		return nil, err
 	}
 
-	return &AuthoritativeWorld{
+	world := &AuthoritativeWorld{
 		stationary: sm,
 		dynamic:    NewDynamicMap(time.Now()),
 		rng:        rand.New(rand.NewSource(time.Now().UnixNano())),
-	}, nil
+	}
+	world.dynamic.ConfigureWildPokemons(
+		cfg.WildPokemonMaxActive,
+		cfg.WildPokemonRespawnMin,
+		cfg.WildPokemonRespawnMax,
+		cfg.WildPokemonRNG,
+	)
+	world.dynamic.seedInitialWildPokemons(world.stationary.WalkableTiles())
+	return world, nil
 }
 
 func (w *AuthoritativeWorld) StationaryMap() *StationaryMap {
@@ -163,6 +187,13 @@ func (w *AuthoritativeWorld) EncounterTemplates() []EncounterTemplate {
 	return w.dynamic.Encounters()
 }
 
+// WildPokemons returns active wild pokemons on the map.
+func (w *AuthoritativeWorld) WildPokemons() []WildPokemon {
+	w.mu.RLock()
+	defer w.mu.RUnlock()
+	return w.dynamic.wildPokemonsSnapshot()
+}
+
 // Tick advances every player by dt seconds using server-authoritative movement.
 func (w *AuthoritativeWorld) Tick(dt float64) TickResult {
 	w.mu.Lock()
@@ -185,12 +216,16 @@ func (w *AuthoritativeWorld) Tick(dt float64) TickResult {
 	}
 
 	tick, updatedAt, updates, snapshot := w.dynamic.Tick(dt, step)
+	wildEncounters := w.dynamic.ProcessWildPokemons(updates, w.stationary.WalkableTiles())
+	wildPokemons := w.dynamic.wildPokemonsSnapshot()
 	return TickResult{
-		Tick:      tick,
-		DT:        dt,
-		UpdatedAt: updatedAt,
-		Updates:   updates,
-		Snapshot:  snapshot,
+		Tick:           tick,
+		DT:             dt,
+		UpdatedAt:      updatedAt,
+		Updates:        updates,
+		Snapshot:       snapshot,
+		WildEncounters: wildEncounters,
+		WildPokemons:   wildPokemons,
 	}
 }
 
@@ -228,18 +263,13 @@ func (w *AuthoritativeWorld) Run(ctx context.Context, tickInterval time.Duration
 }
 
 func (w *AuthoritativeWorld) randomSpawnLocked() (TilePos, error) {
-	candidates := make([]TilePos, 0, w.stationary.W*w.stationary.H)
-	for y := 0; y < w.stationary.H; y++ {
-		for x := 0; x < w.stationary.W; x++ {
-			tile := TilePos{X: x, Y: y}
-			if !w.stationary.IsWalkable(tile) {
-				continue
-			}
-			if _, occupied := w.dynamic.occupancy[tile]; occupied {
-				continue
-			}
-			candidates = append(candidates, tile)
+	walkable := w.stationary.WalkableTiles()
+	candidates := make([]TilePos, 0, len(walkable))
+	for _, tile := range walkable {
+		if _, occupied := w.dynamic.occupancy[tile]; occupied {
+			continue
 		}
+		candidates = append(candidates, tile)
 	}
 
 	if len(candidates) == 0 {
