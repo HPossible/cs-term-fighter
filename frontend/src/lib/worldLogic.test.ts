@@ -20,8 +20,9 @@ describe('worldLogic', () => {
     assert.deepEqual(clampPosition({ x: 8, y: 9 }, WORLD), { x: 8, y: 9 })
   })
 
-  it('marks water as walkable but trees and rocks as blocked', () => {
+  it('marks water and bridges as walkable but trees and rocks as blocked', () => {
     assert.equal(isWalkable('water'), true)
+    assert.equal(isWalkable('bridge'), true)
     assert.equal(isWalkable('tree'), false)
     assert.equal(isWalkable('rock'), false)
   })
@@ -36,11 +37,28 @@ describe('worldLogic', () => {
     const terrain = generateTerrain(WORLD)
     assert.equal(terrain.length, WORLD.width * WORLD.height)
 
-    const byKey = new Map(terrain.map((t: { x: number; y: number; type: string }) => [`${t.x},${t.y}`, t.type]))
-    assert.equal(byKey.get('20,11'), 'path')
-    assert.equal(byKey.get('29,7'), 'water')
-    assert.equal(byKey.get('6,6'), 'path')
-    assert.equal(byKey.get('34,20'), 'path')
+    const counts = terrain.reduce<Record<string, number>>((acc, tile) => {
+      acc[tile.type] = (acc[tile.type] ?? 0) + 1
+      return acc
+    }, {})
+    assert.ok((counts.path ?? 0) > 0)
+    assert.ok((counts.water ?? 0) > 0)
+    assert.ok((counts.bridge ?? 0) > 0)
+    assert.ok((counts.tall_grass ?? 0) > 0)
+    assert.ok((counts.tree ?? 0) > 0)
+
+    const pathY1 = Math.floor(WORLD.height * 0.35)
+    const pathY2 = Math.floor(WORLD.height * 0.36)
+    const pathY3 = Math.floor(WORLD.height * 0.58)
+    const pathX1 = Math.floor(WORLD.width * 0.4)
+    const pathX2 = Math.floor(WORLD.width * 0.41)
+    for (const tile of terrain) {
+      const onMainPath =
+        tile.y === pathY1 || tile.y === pathY2 || tile.y === pathY3 || tile.x === pathX1 || tile.x === pathX2
+      if (onMainPath) {
+        assert.notEqual(tile.type, 'water')
+      }
+    }
   })
 
   it('converts client coordinates to world coordinates with canvas scaling', () => {
