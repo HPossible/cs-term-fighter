@@ -40,9 +40,6 @@ func main() {
 	if err := db.Ping(ctx); err != nil {
 		log.Fatalf("postgres ping failed: %v", err)
 	}
-	mux.HandleFunc("GET /", handleRoot)
-	mux.HandleFunc("GET /auth/google", auth.HandleGoogleLogin)
-	mux.HandleFunc("GET /auth/google/callback", auth.HandleGoogleCallback)
 
 	redisOpts, err := redis.ParseURL(cfg.RedisURL)
 	if err != nil {
@@ -74,10 +71,17 @@ func main() {
 	battleHandlers := handlers.NewBattleHandlers(battleService, cfg.BattleDevMode)
 	wsHandler := realtime.NewBattleWSHandler(battleService, hub)
 
-	router := apihttp.NewRouter(battleHandlers, wsHandler, db, redisClient)
+	appRouter := apihttp.NewRouter(battleHandlers, wsHandler, db, redisClient)
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /", handleRoot)
+	mux.HandleFunc("GET /auth/google", auth.HandleGoogleLogin)
+	mux.HandleFunc("GET /auth/google/callback", auth.HandleGoogleCallback)
+	mux.Handle("/", appRouter)
+
 	addr := fmt.Sprintf(":%d", cfg.Port)
 	log.Printf("backend listening on %s", addr)
-	if err := http.ListenAndServe(addr, router); err != nil {
+	if err := http.ListenAndServe(addr, mux); err != nil {
 		log.Fatal(err)
 	}
 }
