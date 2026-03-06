@@ -3,6 +3,8 @@ package main
 import (
 	"context"
 	"fmt"
+	"cs-term-fighter/backend/auth"
+	"encoding/json"
 	"log"
 	"net/http"
 	"time"
@@ -38,6 +40,9 @@ func main() {
 	if err := db.Ping(ctx); err != nil {
 		log.Fatalf("postgres ping failed: %v", err)
 	}
+	mux.HandleFunc("GET /", handleRoot)
+	mux.HandleFunc("GET /auth/google", auth.HandleGoogleLogin)
+	mux.HandleFunc("GET /auth/google/callback", auth.HandleGoogleCallback)
 
 	redisOpts, err := redis.ParseURL(cfg.RedisURL)
 	if err != nil {
@@ -75,4 +80,17 @@ func main() {
 	if err := http.ListenAndServe(addr, router); err != nil {
 		log.Fatal(err)
 	}
+}
+
+func handleRoot(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]string{
+		"status":  "ok",
+		"message": "cstermfighter API",
+	})
+}
+
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	json.NewEncoder(w).Encode(v)
 }

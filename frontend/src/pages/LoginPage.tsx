@@ -7,6 +7,11 @@ export function LoginPage() {
   const handleSubmit = () => {
   }
 
+  const handleGoogleLogin = () => {
+    const apiBase = (import.meta.env.VITE_API_BASE_URL as string | undefined)?.replace(/\/$/, '') || 'http://localhost:3001'
+    window.location.href = `${apiBase}/auth/google`
+  }
+
   return (
     <div className="min-h-screen flex items-center justify-center px-4">
       <div className="w-full max-w-md">
@@ -61,6 +66,14 @@ export function LoginPage() {
             <span className="text-xs text-zinc-600">or</span>
             <div className="flex-1 h-px bg-white/10" />
           </div>
+
+          <button
+            type="button"
+            onClick={handleGoogleLogin}
+            className="w-full bg-white hover:bg-zinc-100 text-zinc-900 font-semibold py-3 rounded-xl text-sm transition-colors border border-white/10"
+          >
+            Continue with Google
+          </button>
 
           <p className="text-center text-sm text-zinc-500">
             No account?{' '}
