@@ -32,20 +32,16 @@ export function WorldCanvas({
   const smoothedPositionsRef = useRef<Map<string, { x: number; y: number }>>(new Map())
   const lastFrameTimeRef = useRef<number | null>(null)
   const [hoveredPlayerId, setHoveredPlayerId] = useState<string | null>(null)
-  const [frameTimeMs, setFrameTimeMs] = useState(0)
+  const hoveredPlayerIdRef = useRef<string | null>(null)
+  const selectedPlayerIdRef = useRef<string | null>(null)
 
   useEffect(() => {
-    let rafID = 0
-    const loop = (ts: number) => {
-      setFrameTimeMs(ts)
-      rafID = requestAnimationFrame(loop)
-    }
-    rafID = requestAnimationFrame(loop)
-    return () => {
-      cancelAnimationFrame(rafID)
-      lastFrameTimeRef.current = null
-    }
-  }, [])
+    hoveredPlayerIdRef.current = hoveredPlayerId
+  }, [hoveredPlayerId])
+
+  useEffect(() => {
+    selectedPlayerIdRef.current = selectedPlayerId
+  }, [selectedPlayerId])
 
   const toWorldCoordinates = (clientX: number, clientY: number): { x: number; y: number } | null => {
     const canvas = canvasRef.current
@@ -98,44 +94,6 @@ export function WorldCanvas({
     // Set canvas size ONCE per resize (not every frame)
     canvas.width = viewportWidthPx
     canvas.height = viewportHeightPx
-
-    const now = frameTimeMs > 0 ? frameTimeMs : performance.now()
-    const prev = lastFrameTimeRef.current ?? now
-    let dtSec = (now - prev) / 1000
-    if (!Number.isFinite(dtSec) || dtSec < 0) {
-      dtSec = 0
-    }
-    if (dtSec > MAX_FRAME_DT_SEC) {
-      dtSec = MAX_FRAME_DT_SEC
-    }
-    lastFrameTimeRef.current = now
-    const smoothFactor = 1 - Math.exp(-SMOOTHING_STIFFNESS * dtSec)
-
-    const byID = smoothedPositionsRef.current
-    const activeIDs = new Set(players.map((player) => player.id))
-    for (const id of Array.from(byID.keys())) {
-      if (!activeIDs.has(id)) {
-        byID.delete(id)
-      }
-    }
-    for (const player of players) {
-      const target = player.renderPosition ?? player.position
-      const current = byID.get(player.id)
-      if (!current) {
-        byID.set(player.id, { x: target.x, y: target.y })
-        continue
-      }
-      const dx = target.x - current.x
-      const dy = target.y - current.y
-      if (Math.hypot(dx, dy) > SNAP_DISTANCE_TILES) {
-        byID.set(player.id, { x: target.x, y: target.y })
-        continue
-      }
-      byID.set(player.id, {
-        x: current.x + dx * smoothFactor,
-        y: current.y + dy * smoothFactor,
-      })
-    }
 
     const terrainByTile = new Map(terrain.map((tile) => [`${tile.x},${tile.y}`, tile.type]))
 
@@ -365,6 +323,9 @@ export function WorldCanvas({
         ctx.fillText(speciesLabel, labelX, labelY - 1)
       }
 
+      const hoveredId = hoveredPlayerIdRef.current
+      const selectedId = selectedPlayerIdRef.current
+
       // players (use smoothed draw position)
       for (const player of players) {
         const drawPosition = byID.get(player.id) ?? player.renderPosition ?? player.position
@@ -438,13 +399,13 @@ export function WorldCanvas({
           ctx.strokeRect(spriteX - 5, spriteY - 5, spriteSize + 10, bodyHeight + 10)
         }
 
-        if (hoveredPlayerId === player.id) {
+        if (hoveredId === player.id) {
           ctx.strokeStyle = '#ffffff'
           ctx.lineWidth = 1.5
           ctx.strokeRect(spriteX - 5, spriteY - 5, spriteSize + 10, bodyHeight + 10)
         }
 
-        if (selectedPlayerId === player.id) {
+        if (selectedId === player.id) {
           ctx.strokeStyle = '#f59e0b'
           ctx.lineWidth = 2.5
           ctx.strokeRect(spriteX - 6, spriteY - 6, spriteSize + 12, bodyHeight + 12)
@@ -480,7 +441,7 @@ export function WorldCanvas({
       window.cancelAnimationFrame(animationFrameRef.current)
       lastFrameTimeRef.current = null
     }
-  }, [encounters, hoveredPlayerId, players, selectedPlayerId, terrain, viewportSize, world])
+  }, [encounters, players, terrain, viewportSize, world])
 
   const findNearestPlayer = (clientX: number, clientY: number): WorldPlayer | null => {
     const worldPoint = toWorldCoordinates(clientX, clientY)
