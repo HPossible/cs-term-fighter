@@ -20,9 +20,9 @@ import {
   type SnapshotPlayer,
   type WorldMapState,
 } from '../lib/worldSocketApi'
-import '../styles/world.css'
 import type { OwnedTermInventoryEntry } from '../types/inventory'
 import type { TerrainTile, WorldConfig, WorldPlayer } from '../types/world'
+import '../styles/world.css'
 
 const FALLBACK_WORLD: WorldConfig = {
   width: 40,
@@ -71,9 +71,7 @@ const DEV_PARTICIPANTS: DevParticipant[] = [
 
 const DEFAULT_ELO = 1200
 const DEFAULT_AVATAR = '/avatars/placeholder.png'
-
 type PresenceState = 'connecting' | 'connected' | 'closed'
-
 const DEV_PROFILE_BY_ID = new Map(DEV_PARTICIPANTS.map((participant) => [participant.id, participant]))
 
 const MOCK_OWNED_TERMS: OwnedTermInventoryEntry[] = [
@@ -209,10 +207,7 @@ export function WorldPage() {
   const requestedPlayerId = useMemo(() => requestedUserId.trim(), [requestedUserId])
   const worldWSURL = useMemo(() => {
     const baseURL = defaultWorldSocketURL()
-    if (requestedPlayerId.length === 0) {
-      return baseURL
-    }
-
+    if (requestedPlayerId.length === 0) return baseURL
     const separator = baseURL.includes('?') ? '&' : '?'
     return `${baseURL}${separator}playerId=${encodeURIComponent(requestedPlayerId)}`
   }, [requestedPlayerId])
@@ -227,26 +222,21 @@ export function WorldPage() {
   const [selectedPlayerId, setSelectedPlayerId] = useState<string | null>(null)
   const [isCreatingBattle, setIsCreatingBattle] = useState(false)
   const [battleError, setBattleError] = useState<string | null>(null)
+
+  // music/settings (kept from frontend_updates)
   const [musicVolume, setMusicVolume] = useState(0.45)
   const [musicMuted, setMusicMuted] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
   const musicRef = useRef<HTMLAudioElement | null>(null)
 
   const world = useMemo<WorldConfig>(() => {
-    if (!worldMap) {
-      return FALLBACK_WORLD
-    }
-    return {
-      width: worldMap.width,
-      height: worldMap.height,
-      tileSize: RENDER_TILE_SIZE,
-    }
+    if (!worldMap) return FALLBACK_WORLD
+    return { width: worldMap.width, height: worldMap.height, tileSize: RENDER_TILE_SIZE }
   }, [worldMap])
 
   const terrain = useMemo<TerrainTile[]>(() => {
-    if (!worldMap) {
-      return generateTerrain(FALLBACK_WORLD)
-    }
+    if (!worldMap) return generateTerrain(FALLBACK_WORLD)
+
     if (Array.isArray(worldMap.rows) && worldMap.rows.length === worldMap.height) {
       const tiles: TerrainTile[] = []
       for (let y = 0; y < worldMap.height; y += 1) {
@@ -258,6 +248,7 @@ export function WorldPage() {
       }
       return tiles
     }
+
     const tiles: TerrainTile[] = []
     for (let y = 0; y < worldMap.height; y += 1) {
       for (let x = 0; x < worldMap.width; x += 1) {
@@ -270,15 +261,9 @@ export function WorldPage() {
   }, [worldMap])
 
   const mapText = useMemo(() => {
-    if (!worldMap) {
-      return null
-    }
-    if (typeof worldMap.text === 'string' && worldMap.text.length > 0) {
-      return worldMap.text
-    }
-    if (!Array.isArray(worldMap.rows) || worldMap.rows.length !== worldMap.height) {
-      return null
-    }
+    if (!worldMap) return null
+    if (typeof worldMap.text === 'string' && worldMap.text.length > 0) return worldMap.text
+    if (!Array.isArray(worldMap.rows) || worldMap.rows.length !== worldMap.height) return null
     return `${worldMap.width}\n${worldMap.height}\n${worldMap.tileSize}\n${worldMap.rows.join('\n')}\n`
   }, [worldMap])
 
@@ -298,81 +283,14 @@ export function WorldPage() {
     })
   }, [selfPlayerId, snapshotPlayers])
 
+  // keep selection stable if target disappears
   useEffect(() => {
-    if (!selectedPlayerId) {
-      return
-    }
-    const selectedStillExists = players.some((player) => player.id === selectedPlayerId && !player.isSelf)
-    if (!selectedStillExists) {
-      setSelectedPlayerId(null)
-    }
+    if (!selectedPlayerId) return
+    const selectedStillExists = players.some((p) => p.id === selectedPlayerId && !p.isSelf)
+    if (!selectedStillExists) setSelectedPlayerId(null)
   }, [players, selectedPlayerId])
 
-  useEffect(() => {
-    setPresence('connecting')
-    setWorldError(null)
-    setWorldId('')
-    setWorldTick(0)
-    setWorldMap(null)
-    setSnapshotPlayers([])
-    setSelfPlayerId(null)
-    setSelectedPlayerId(null)
-    setBattleError(null)
-    setIsCreatingBattle(false)
-    const api = new WorldSocketApi(worldWSURL)
-    const removeKeyboard = api.bindKeyboardInput(window)
-    const unsubscribe = api.subscribe((event) => {
-      switch (event.type) {
-        case 'open':
-          setPresence('connecting')
-          return
-        case 'closed':
-          setPresence('closed')
-          return
-        case 'error':
-          setWorldError(event.error)
-          return
-        case 'connected':
-          setPresence('connected')
-          setWorldId(event.worldId)
-          if (event.map) {
-            setWorldMap(event.map)
-          }
-          return
-        case 'player_added':
-          setSelfPlayerId(event.playerId)
-          if (event.map) {
-            setWorldMap(event.map)
-          }
-          const addedPlayer = event.player
-          if (addedPlayer) {
-            setSnapshotPlayers((prev) => upsertSnapshotPlayer(prev, addedPlayer))
-          }
-          return
-        case 'player_disconnected':
-          setSelfPlayerId(null)
-          return
-        case 'world_tick':
-          setWorldTick(event.tick)
-          if (event.map) {
-            setWorldMap(event.map)
-          }
-          if (event.snapshot) {
-            setSnapshotPlayers(event.snapshot.players)
-          }
-          return
-      }
-    })
-
-    api.connect()
-
-    return () => {
-      unsubscribe()
-      removeKeyboard()
-      api.disconnect()
-    }
-  }, [worldWSURL])
-
+  // background music bootstrap (kept from frontend_updates)
   useEffect(() => {
     const music = new Audio(backgroundMusic)
     music.loop = true
@@ -397,51 +315,95 @@ export function WorldPage() {
 
   useEffect(() => {
     const music = musicRef.current
-    if (!music) {
-      return
-    }
+    if (!music) return
     music.muted = musicMuted
     music.volume = Math.max(0, Math.min(musicVolume, 1))
-    if (!musicMuted) {
-      void music.play().catch(() => {})
-    }
+    if (!musicMuted) void music.play().catch(() => {})
   }, [musicMuted, musicVolume])
 
-  const selfPlayer = useMemo(() => {
-    if (!selfPlayerId) {
-      return null
+  // backend/world socket (main)
+  useEffect(() => {
+    setPresence('connecting')
+    setWorldError(null)
+    setWorldId('')
+    setWorldTick(0)
+    setWorldMap(null)
+    setSnapshotPlayers([])
+    setSelfPlayerId(null)
+    setSelectedPlayerId(null)
+    setBattleError(null)
+    setIsCreatingBattle(false)
+
+    const api = new WorldSocketApi(worldWSURL)
+    const removeKeyboard = api.bindKeyboardInput(window)
+    const unsubscribe = api.subscribe((event) => {
+      switch (event.type) {
+        case 'open':
+          setPresence('connecting')
+          return
+        case 'closed':
+          setPresence('closed')
+          return
+        case 'error':
+          setWorldError(event.error)
+          return
+        case 'connected':
+          setPresence('connected')
+          setWorldId(event.worldId)
+          if (event.map) setWorldMap(event.map)
+          return
+        case 'player_added':
+          setSelfPlayerId(event.playerId)
+          if (event.map) setWorldMap(event.map)
+
+          const player = event.player
+          if (player != null) {
+            setSnapshotPlayers(prev => upsertSnapshotPlayer(prev, player))
+          }
+          return
+        case 'player_disconnected':
+          setSelfPlayerId(null)
+          return
+        case 'world_tick':
+          setWorldTick(event.tick)
+          if (event.map) setWorldMap(event.map)
+          if (event.snapshot) setSnapshotPlayers(event.snapshot.players)
+          return
+      }
+    })
+
+    api.connect()
+
+    return () => {
+      unsubscribe()
+      removeKeyboard()
+      api.disconnect()
     }
-    return players.find((player) => player.id === selfPlayerId) ?? null
+  }, [worldWSURL])
+
+  const selfPlayer = useMemo(() => {
+    if (!selfPlayerId) return null
+    return players.find((p) => p.id === selfPlayerId) ?? null
   }, [players, selfPlayerId])
 
   const selectedPlayer = selectedPlayerId
-    ? players.find((player) => player.id === selectedPlayerId && !player.isSelf) ?? null
+    ? players.find((p) => p.id === selectedPlayerId && !p.isSelf) ?? null
     : null
 
   const nearbyPlayer = useMemo(() => {
-    if (!selfPlayer) {
-      return null
-    }
+    if (!selfPlayer) return null
     let nearest: { player: WorldPlayer; distance: number } | null = null
     for (const player of players) {
-      if (player.isSelf) {
-        continue
-      }
+      if (player.isSelf) continue
       const distance = Math.hypot(selfPlayer.position.x - player.position.x, selfPlayer.position.y - player.position.y)
-      if (distance > BATTLE_PROXIMITY_TILES) {
-        continue
-      }
-      if (!nearest || distance < nearest.distance) {
-        nearest = { player, distance }
-      }
+      if (distance > BATTLE_PROXIMITY_TILES) continue
+      if (!nearest || distance < nearest.distance) nearest = { player, distance }
     }
     return nearest?.player ?? null
   }, [players, selfPlayer])
 
   const handleInviteToBattle = () => {
-    if (!selfPlayer || !nearbyPlayer || isCreatingBattle) {
-      return
-    }
+    if (!selfPlayer || !nearbyPlayer || isCreatingBattle) return
     setIsCreatingBattle(true)
     setBattleError(null)
 
@@ -452,9 +414,7 @@ export function WorldPage() {
       .catch((error) => {
         setBattleError(error instanceof Error ? error.message : 'Failed to initialize battle')
       })
-      .finally(() => {
-        setIsCreatingBattle(false)
-      })
+      .finally(() => setIsCreatingBattle(false))
   }
 
   return (
@@ -469,19 +429,21 @@ export function WorldPage() {
                 {' '}
                 | World: <code>{worldId}</code>
               </>
-            ) : null}
-            {' '}| Tick: {worldTick}
+            ) : null}{' '}
+            | Tick: {worldTick}
           </p>
           <p>
-            Current player:{' '}
-            <code>{(selfPlayer?.id ?? requestedPlayerId) || '(auto-assigned by server)'}</code>
+            Current player: <code>{(selfPlayer?.id ?? requestedPlayerId) || '(auto-assigned by server)'}</code>
             {selfPlayer ? (
               <>
-                {' '}| Position: ({selfPlayer.position.x}, {selfPlayer.position.y})
+                {' '}
+                | Position: ({selfPlayer.position.x}, {selfPlayer.position.y})
               </>
             ) : null}
           </p>
-          <p>World websocket: <code>{worldWSURL}</code></p>
+          <p>
+            World websocket: <code>{worldWSURL}</code>
+          </p>
           {mapText ? (
             <details className="world-map-text">
               <summary>Server map.txt payload</summary>
@@ -498,6 +460,7 @@ export function WorldPage() {
           )}
           {battleError ? <p className="player-panel-muted">Battle init error: {battleError}</p> : null}
         </header>
+
         <div className="world-canvas-shell">
           <WorldCanvas
             world={world}
@@ -513,14 +476,14 @@ export function WorldPage() {
         <div className="world-sidebar-top">
           {selfPlayer ? (
             <PlayerInfoPanel
-              selfPlayer={selfPlayer}
-              inspectedPlayer={selectedPlayer}
-              proximityTarget={nearbyPlayer}
-              isCreatingBattle={isCreatingBattle}
-              onInviteToBattle={handleInviteToBattle}
-              world={world}
-              terrain={terrain}
-            />
+            world={world}
+            terrain={terrain}
+            selfPlayer={selfPlayer}
+            inspectedPlayer={selectedPlayer}
+            proximityTarget={nearbyPlayer}
+            isCreatingBattle={isCreatingBattle}
+            onInviteToBattle={handleInviteToBattle}
+          />
           ) : (
             <aside className="player-panel">
               <h2>Your Player</h2>
@@ -538,6 +501,7 @@ export function WorldPage() {
           <path d="M10 2h4l.6 2.3a8 8 0 0 1 1.8.8L18.5 4 21 6.5l-1.1 2.1a8 8 0 0 1 .8 1.8L23 11v4l-2.3.6a8 8 0 0 1-.8 1.8L21 19.5 18.5 22l-2.1-1.1a8 8 0 0 1-1.8.8L14 24h-4l-.6-2.3a8 8 0 0 1-1.8-.8L5.5 22 3 19.5l1.1-2.1a8 8 0 0 1-.8-1.8L1 15v-4l2.3-.6a8 8 0 0 1 .8-1.8L3 6.5 5.5 4l2.1 1.1a8 8 0 0 1 1.8-.8L10 2Zm2 6.2a3.8 3.8 0 1 0 0 7.6 3.8 3.8 0 0 0 0-7.6Z" />
         </svg>
       </button>
+
       {settingsOpen ? (
         <div className="settings-menu" role="dialog" aria-modal="false" aria-label="Audio settings">
           <button className="settings-close" onClick={() => setSettingsOpen(false)} aria-label="Close settings">
@@ -591,10 +555,7 @@ function upsertSnapshotPlayer(players: SnapshotPlayer[], player: SnapshotPlayer)
 
 function resolveDisplayProfile(id: string): DevParticipant {
   const known = DEV_PROFILE_BY_ID.get(id)
-  if (known) {
-    return known
-  }
-
+  if (known) return known
   return {
     id,
     username: shortNameFromID(id),
@@ -605,12 +566,8 @@ function resolveDisplayProfile(id: string): DevParticipant {
 }
 
 function shortNameFromID(id: string): string {
-  if (id.length === 0) {
-    return 'guest'
-  }
-  if (id.length <= 10) {
-    return id
-  }
+  if (id.length === 0) return 'guest'
+  if (id.length <= 10) return id
   return `${id.slice(0, 8)}...`
 }
 
