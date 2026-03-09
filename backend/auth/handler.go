@@ -6,10 +6,31 @@ import (
 	"encoding/json"
 	"net/http"
 	"os"
+	"strings"
 	"time"
+
+	"cs-term-fighter/backend/internal/session"
+	pgstore "cs-term-fighter/backend/internal/store/postgres"
 )
 
-func HandleGoogleLogin(w http.ResponseWriter, r *http.Request) {
+type Handlers struct {
+	Users      *pgstore.UserRepo
+	Sessions   session.Store
+	SessionTTL time.Duration
+}
+
+func NewHandlers(users *pgstore.UserRepo, sessions session.Store, sessionTTL time.Duration) *Handlers {
+	if sessionTTL <= 0 {
+		sessionTTL = 24 * time.Hour
+	}
+	return &Handlers{
+		Users:      users,
+		Sessions:   sessions,
+		SessionTTL: sessionTTL,
+	}
+}
+
+func (h *Handlers) HandleGoogleLogin(w http.ResponseWriter, r *http.Request) {
 	clientID := os.Getenv("GOOGLE_CLIENT_ID")
 	redirectURI := os.Getenv("GOOGLE_REDIRECT_URL")
 	if clientID == "" || redirectURI == "" {
@@ -20,7 +41,12 @@ func HandleGoogleLogin(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, buildGoogleAuthURL(clientID, redirectURI), http.StatusFound)
 }
 
-func HandleGoogleCallback(w http.ResponseWriter, r *http.Request) {
+func (h *Handlers) HandleGoogleCallback(w http.ResponseWriter, r *http.Request) {
+	if h.Users == nil || h.Sessions == nil {
+		http.Error(w, "auth backend not initialized", http.StatusInternalServerError)
+		return
+	}
+
 	if oauthErr := r.URL.Query().Get("error"); oauthErr != "" {
 		http.Error(w, "google oauth error: "+oauthErr, http.StatusBadRequest)
 		return
@@ -57,20 +83,48 @@ func HandleGoogleCallback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	subject := strings.TrimSpace(stringValue(userInfo, "sub"))
+	if subject == "" {
+		http.Error(w, "google user info missing subject", http.StatusBadGateway)
+		return
+	}
+	email := strings.TrimSpace(stringValue(userInfo, "email"))
+	name := strings.TrimSpace(stringValue(userInfo, "name"))
+	picture := strings.TrimSpace(stringValue(userInfo, "picture"))
+
+	user, err := h.Users.UpsertGoogleUser(r.Context(), subject, email, name, picture)
+	if err != nil {
+		http.Error(w, "failed to upsert user", http.StatusBadGateway)
+		return
+	}
+	if err := h.Users.EnsureStarterRoster(r.Context(), user.UserID, 3); err != nil {
+		http.Error(w, "failed to provision starter terms", http.StatusInternalServerError)
+		return
+	}
+
 	sessionToken, err := generateOpaqueSessionToken()
 	if err != nil {
 		http.Error(w, "failed to generate session token", http.StatusInternalServerError)
 		return
 	}
+	if err := h.Sessions.Save(r.Context(), sessionToken, session.UserSession{
+		UserID:    user.UserID,
+		Username:  user.Username,
+		Email:     user.Email,
+		AvatarURL: user.AvatarURL,
+	}, h.SessionTTL); err != nil {
+		http.Error(w, "failed to persist session", http.StatusInternalServerError)
+		return
+	}
 
 	http.SetCookie(w, &http.Cookie{
-		Name:     "session_token",
+		Name:     session.CookieName,
 		Value:    sessionToken,
 		Path:     "/",
 		HttpOnly: true,
 		Secure:   os.Getenv("COOKIE_SECURE") == "true",
 		SameSite: http.SameSiteLaxMode,
-		MaxAge:   60 * 60 * 24,
+		MaxAge:   int(h.SessionTTL.Seconds()),
 	})
 
 	origin := os.Getenv("FRONTEND_ORIGIN")
@@ -80,6 +134,18 @@ func HandleGoogleCallback(w http.ResponseWriter, r *http.Request) {
 	successURL := origin + "/world"
 
 	http.Redirect(w, r, successURL, http.StatusFound)
+}
+
+func stringValue(payload map[string]any, key string) string {
+	value, ok := payload[key]
+	if !ok {
+		return ""
+	}
+	typed, ok := value.(string)
+	if !ok {
+		return ""
+	}
+	return typed
 }
 
 func generateOpaqueSessionToken() (string, error) {

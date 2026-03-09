@@ -7,6 +7,7 @@ import (
 	"net/http"
 
 	"cs-term-fighter/backend/internal/battle"
+	"cs-term-fighter/backend/internal/http/middleware"
 	"github.com/gorilla/websocket"
 )
 
@@ -32,11 +33,19 @@ func NewBattleWSHandler(service BattleWSService, hub *BattleHub) *BattleWSHandle
 
 func (h *BattleWSHandler) Handle(w http.ResponseWriter, r *http.Request) {
 	battleID := r.PathValue("battleId")
-	userID := r.URL.Query().Get("userId")
+	user, err := middleware.RequireAuthenticatedUser(r)
+	if err != nil {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "authentication required"})
+		return
+	}
 
 	state, err := h.Service.GetBattle(r.Context(), battleID)
 	if err != nil {
 		writeWSError(w, err)
+		return
+	}
+	if state.PlayerA.PlayerID != user.UserID && state.PlayerB.PlayerID != user.UserID {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "user is not in this battle"})
 		return
 	}
 
@@ -53,16 +62,14 @@ func (h *BattleWSHandler) Handle(w http.ResponseWriter, r *http.Request) {
 	}()
 
 	_ = conn.WriteJSON(Envelope{Type: "battle_snapshot", Data: state})
-	if userID != "" {
-		_ = conn.WriteJSON(Envelope{
-			Type: "battle_event",
-			Data: map[string]string{
-				"type":    "CONNECTED",
-				"message": "joined battle websocket",
-				"userId":  userID,
-			},
-		})
-	}
+	_ = conn.WriteJSON(Envelope{
+		Type: "battle_event",
+		Data: map[string]string{
+			"type":    "CONNECTED",
+			"message": "joined battle websocket",
+			"userId":  user.UserID,
+		},
+	})
 
 	for {
 		var msg map[string]any

@@ -58,6 +58,10 @@ func (f *fakeRosterStore) LoadBattleSide(_ context.Context, userID string, _ int
 	return s, nil
 }
 
+func (f *fakeRosterStore) ListBattleReadyUsers(_ context.Context, _ int, _ int) ([]BattleReadyUser, error) {
+	return nil, nil
+}
+
 type fakeCompletionStore struct {
 	calls int
 }
@@ -81,6 +85,34 @@ func testSide(playerID string, username string) BattleSideState {
 				HP:          100,
 				MaxHP:       100,
 				Power:       50,
+				Moves:       []BattleMove{{MoveID: "hit", Name: "Hit", Power: 30, Accuracy: 100, Remaining: 10}},
+			},
+		},
+	}
+}
+
+func testSideWithTwoTerms(playerID string, username string) BattleSideState {
+	return BattleSideState{
+		PlayerID:        playerID,
+		Username:        username,
+		StartingElo:     1200,
+		CurrentElo:      1200,
+		ActiveTermIndex: 0,
+		Terms: []BattleTermState{
+			{
+				OwnedTermID: "term-" + playerID + "-1",
+				Name:        "Term-" + playerID + "-1",
+				HP:          100,
+				MaxHP:       100,
+				Power:       50,
+				Moves:       []BattleMove{{MoveID: "hit", Name: "Hit", Power: 30, Accuracy: 100, Remaining: 10}},
+			},
+			{
+				OwnedTermID: "term-" + playerID + "-2",
+				Name:        "Term-" + playerID + "-2",
+				HP:          100,
+				MaxHP:       100,
+				Power:       45,
 				Moves:       []BattleMove{{MoveID: "hit", Name: "Hit", Power: 30, Accuracy: 100, Remaining: 10}},
 			},
 		},
@@ -155,5 +187,184 @@ func TestServiceForfeitCompletesBattle(t *testing.T) {
 	}
 	if completionStore.calls != 1 {
 		t.Fatalf("expected completion to persist once, got %d", completionStore.calls)
+	}
+	if got := presenceStore.status["p1"]; got != "ONLINE" {
+		t.Fatalf("expected forfeiting player p1 to return ONLINE, got %q", got)
+	}
+	if got := presenceStore.status["p2"]; got != "ONLINE" {
+		t.Fatalf("expected opponent player p2 to return ONLINE, got %q", got)
+	}
+}
+
+func TestServiceCreateWildBattleAndAutoTurn(t *testing.T) {
+	battleStore := &fakeBattleStore{}
+	presenceStore := &fakePresenceStore{status: map[string]string{}}
+	completionStore := &fakeCompletionStore{}
+	service := NewService(ServiceConfig{
+		BattleStore:   battleStore,
+		PresenceStore: presenceStore,
+		RosterStore: &fakeRosterStore{sides: map[string]BattleSideState{
+			"p1": testSide("p1", "A"),
+		}},
+		CompleteStore: completionStore,
+		RosterSize:    1,
+		EloKFactor:    32,
+	})
+
+	created, err := service.CreateWildBattle(context.Background(), "p1", WildEncounter{
+		ID:      "enc-1",
+		Species: "python",
+	})
+	if err != nil {
+		t.Fatalf("create wild battle failed: %v", err)
+	}
+
+	updated, err := service.SubmitMove(context.Background(), created.BattleID, "p1", "hit")
+	if err != nil {
+		t.Fatalf("submit move failed: %v", err)
+	}
+	if updated.Status != BattleStatusOngoing {
+		t.Fatalf("expected battle to remain ongoing")
+	}
+	if updated.PendingSwitchFor != nil {
+		t.Fatalf("did not expect switch requirement after first exchange")
+	}
+	if updated.TurnPlayerID != "p1" {
+		t.Fatalf("expected wild auto-turn to resolve back to p1, got %s", updated.TurnPlayerID)
+	}
+}
+
+func TestServiceCreateWildBattle_NormalizesCppTermKey(t *testing.T) {
+	battleStore := &fakeBattleStore{}
+	presenceStore := &fakePresenceStore{status: map[string]string{}}
+	service := NewService(ServiceConfig{
+		BattleStore:   battleStore,
+		PresenceStore: presenceStore,
+		RosterStore: &fakeRosterStore{sides: map[string]BattleSideState{
+			"p1": testSide("p1", "A"),
+		}},
+		CompleteStore: &fakeCompletionStore{},
+		RosterSize:    1,
+		EloKFactor:    32,
+	})
+
+	created, err := service.CreateWildBattle(context.Background(), "p1", WildEncounter{
+		ID:      "enc-cpp",
+		Species: "C++",
+	})
+	if err != nil {
+		t.Fatalf("create wild battle failed: %v", err)
+	}
+	if len(created.PlayerB.Terms) != 1 {
+		t.Fatalf("expected exactly one wild term, got %d", len(created.PlayerB.Terms))
+	}
+	if created.PlayerB.Terms[0].TermKey != "cpp" {
+		t.Fatalf("expected cpp term key, got %q", created.PlayerB.Terms[0].TermKey)
+	}
+}
+
+func TestServiceSelectActiveTerm_VoluntarySwitchPassesTurn(t *testing.T) {
+	battleStore := &fakeBattleStore{}
+	presenceStore := &fakePresenceStore{status: map[string]string{}}
+	service := NewService(ServiceConfig{
+		BattleStore:   battleStore,
+		PresenceStore: presenceStore,
+		RosterStore: &fakeRosterStore{sides: map[string]BattleSideState{
+			"p1": testSideWithTwoTerms("p1", "A"),
+			"p2": testSide("p2", "B"),
+		}},
+		CompleteStore: &fakeCompletionStore{},
+		RosterSize:    1,
+		EloKFactor:    32,
+	})
+
+	created, err := service.CreateBattle(context.Background(), "p1", "p2")
+	if err != nil {
+		t.Fatalf("create battle failed: %v", err)
+	}
+
+	updated, err := service.SelectActiveTerm(context.Background(), created.BattleID, "p1", "term-p1-2")
+	if err != nil {
+		t.Fatalf("select active term failed: %v", err)
+	}
+	if updated.PlayerA.ActiveTermIndex != 1 {
+		t.Fatalf("expected p1 active term index 1, got %d", updated.PlayerA.ActiveTermIndex)
+	}
+	if updated.TurnPlayerID != "p2" {
+		t.Fatalf("expected turn to pass to p2, got %s", updated.TurnPlayerID)
+	}
+	if updated.PendingSwitchFor != nil {
+		t.Fatalf("expected no pending switch after voluntary switch")
+	}
+}
+
+func TestServiceSelectActiveTerm_VoluntarySwitchOutOfTurnRejected(t *testing.T) {
+	battleStore := &fakeBattleStore{}
+	presenceStore := &fakePresenceStore{status: map[string]string{}}
+	service := NewService(ServiceConfig{
+		BattleStore:   battleStore,
+		PresenceStore: presenceStore,
+		RosterStore: &fakeRosterStore{sides: map[string]BattleSideState{
+			"p1": testSideWithTwoTerms("p1", "A"),
+			"p2": testSideWithTwoTerms("p2", "B"),
+		}},
+		CompleteStore: &fakeCompletionStore{},
+		RosterSize:    1,
+		EloKFactor:    32,
+	})
+
+	created, err := service.CreateBattle(context.Background(), "p1", "p2")
+	if err != nil {
+		t.Fatalf("create battle failed: %v", err)
+	}
+
+	_, err = service.SelectActiveTerm(context.Background(), created.BattleID, "p2", "term-p2-2")
+	if err == nil {
+		t.Fatalf("expected out-of-turn switch to fail")
+	}
+	domainErr, ok := AsDomainError(err)
+	if !ok || domainErr.Code != http.StatusForbidden {
+		t.Fatalf("expected forbidden error, got %v", err)
+	}
+}
+
+func TestServiceForfeitWildBattleReturnsPlayerOnline(t *testing.T) {
+	battleStore := &fakeBattleStore{}
+	presenceStore := &fakePresenceStore{status: map[string]string{}}
+	completionStore := &fakeCompletionStore{}
+	service := NewService(ServiceConfig{
+		BattleStore:   battleStore,
+		PresenceStore: presenceStore,
+		RosterStore: &fakeRosterStore{sides: map[string]BattleSideState{
+			"p1": testSide("p1", "A"),
+		}},
+		CompleteStore: completionStore,
+		RosterSize:    1,
+		EloKFactor:    32,
+	})
+
+	created, err := service.CreateWildBattle(context.Background(), "p1", WildEncounter{
+		ID:      "enc-2",
+		Species: "python",
+	})
+	if err != nil {
+		t.Fatalf("create wild battle failed: %v", err)
+	}
+
+	finished, err := service.Forfeit(context.Background(), created.BattleID, "p1")
+	if err != nil {
+		t.Fatalf("forfeit failed: %v", err)
+	}
+	if finished.Status != BattleStatusCompleted {
+		t.Fatalf("expected completed battle status, got %s", finished.Status)
+	}
+	if finished.WinnerPlayerID == nil || *finished.WinnerPlayerID != "wild:enc-2" {
+		t.Fatalf("expected wild side to win on player forfeit")
+	}
+	if got := presenceStore.status["p1"]; got != "ONLINE" {
+		t.Fatalf("expected forfeiting player p1 to return ONLINE, got %q", got)
+	}
+	if completionStore.calls != 0 {
+		t.Fatalf("wild battle completion should not persist pvp completion record, got %d", completionStore.calls)
 	}
 }

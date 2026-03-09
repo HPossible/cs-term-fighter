@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
-import { useNavigate, useSearchParams } from 'react-router-dom'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useLocation, useNavigate } from 'react-router-dom'
 import { InventoryPanel } from '../components/world/InventoryDrawer'
 import { PlayerInfoPanel } from '../components/world/PlayerInfoPanel'
 import { WorldCanvas } from '../components/world/WorldCanvas'
@@ -12,7 +12,10 @@ import javaIcon from '../assets/terms/java.png'
 import pythonIcon from '../assets/terms/python.png'
 import reactIcon from '../assets/terms/react.png'
 import recursionIcon from '../assets/terms/recursion.png'
-import { createDevBattle } from '../lib/battleApi'
+import { useAudioSettings } from '../lib/audioSettingsHooks'
+import { useAuth } from '../lib/authHooks'
+import { createDevWildBattle, getDevBattleUsers, type DevBattleUser } from '../lib/battleApi'
+import { readTransitionToken, usePageTransition } from '../lib/pageTransitionHooks'
 import { generateTerrain } from '../lib/worldLogic'
 import {
   WorldSocketApi,
@@ -33,6 +36,26 @@ const FALLBACK_WORLD: WorldConfig = {
 const RENDER_TILE_SIZE = 28
 const BATTLE_PROXIMITY_TILES = 2
 
+type DisplayProfile = {
+  id: string
+  username: string
+  elo: number
+  avatarUrl: string
+  color: string
+}
+
+type IncomingBattleInvite = {
+  inviteId: string
+  fromPlayerId: string
+  expiresAt?: string
+}
+
+type OutgoingBattleInvite = {
+  inviteId: string
+  toPlayerId: string
+  expiresAt?: string
+}
+
 function mapCharToTileType(ch: string): TerrainTile['type'] {
   if (ch === '#') return 'tree'
   if (ch === '~') return 'water'
@@ -44,35 +67,10 @@ function mapCharToTileType(ch: string): TerrainTile['type'] {
   return 'grass'
 }
 
-type DevParticipant = {
-  id: string
-  username: string
-  elo: number
-  avatarUrl: string
-  color: string
-}
-
-const DEV_PARTICIPANTS: DevParticipant[] = [
-  {
-    id: '11111111-1111-1111-1111-111111111111',
-    username: 'kelvin_dev',
-    elo: 1200,
-    avatarUrl: '/avatars/kelvin.png',
-    color: '#22d3ee',
-  },
-  {
-    id: '22222222-2222-2222-2222-222222222222',
-    username: 'andy_dev',
-    elo: 1200,
-    avatarUrl: '/avatars/andy.png',
-    color: '#fb7185',
-  },
-]
-
 const DEFAULT_ELO = 1200
 const DEFAULT_AVATAR = '/avatars/placeholder.png'
 type PresenceState = 'connecting' | 'connected' | 'closed'
-const DEV_PROFILE_BY_ID = new Map(DEV_PARTICIPANTS.map((participant) => [participant.id, participant]))
+const UUID_LIKE_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
 const MOCK_OWNED_TERMS: OwnedTermInventoryEntry[] = [
   {
@@ -200,11 +198,13 @@ const MOCK_OWNED_TERMS: OwnedTermInventoryEntry[] = [
 ]
 
 export function WorldPage() {
-  const [searchParams] = useSearchParams()
+  const location = useLocation()
   const navigate = useNavigate()
+  const { user, logout } = useAuth()
+  const { beginCover, markRouteReady, abortTransition, isTransitioning } = usePageTransition()
+  const transitionToken = useMemo(() => readTransitionToken(location.state), [location.state])
 
-  const requestedUserId = searchParams.get('userId') ?? ''
-  const requestedPlayerId = useMemo(() => requestedUserId.trim(), [requestedUserId])
+  const requestedPlayerId = useMemo(() => user?.userId?.trim() ?? '', [user?.userId])
   const worldWSURL = useMemo(() => {
     const baseURL = defaultWorldSocketURL()
     if (requestedPlayerId.length === 0) return baseURL
@@ -221,12 +221,55 @@ export function WorldPage() {
   const [encounters, setEncounters] = useState<WorldEncounter[]>([])
   const [selfPlayerId, setSelfPlayerId] = useState<string | null>(null)
   const [selectedPlayerId, setSelectedPlayerId] = useState<string | null>(null)
-  const [isCreatingBattle, setIsCreatingBattle] = useState(false)
+  const [incomingInvite, setIncomingInvite] = useState<IncomingBattleInvite | null>(null)
+  const [outgoingInvite, setOutgoingInvite] = useState<OutgoingBattleInvite | null>(null)
+  const [isRespondingInvite, setIsRespondingInvite] = useState(false)
+  const [isCreatingWildBattle, setIsCreatingWildBattle] = useState(false)
   const [battleError, setBattleError] = useState<string | null>(null)
+  const [devBattleUsers, setDevBattleUsers] = useState<DevBattleUser[]>([])
+  const [devBattleUsersError, setDevBattleUsersError] = useState<string | null>(null)
+  const acceptedBattleTransitionRef = useRef<string | null>(null)
+  const worldApiRef = useRef<WorldSocketApi | null>(null)
+  const selfPlayerIdRef = useRef<string | null>(null)
 
-  // music/settings (kept from frontend_updates)
-  const [musicVolume, setMusicVolume] = useState(0.45)
-  const [musicMuted, setMusicMuted] = useState(false)
+  const transitionToAcceptedBattle = useCallback(
+    async (battleId: string) => {
+      const transitionKey = battleId
+      if (acceptedBattleTransitionRef.current === transitionKey) {
+        return
+      }
+      acceptedBattleTransitionRef.current = transitionKey
+
+      let token: string | null = null
+      try {
+        try {
+          token = await beginCover('Preparing battle...')
+        } catch {
+          token = null
+        }
+
+        if (token) {
+          navigate(`/battle/${battleId}`, {
+            state: { transitionToken: token },
+          })
+        } else {
+          navigate(`/battle/${battleId}`)
+        }
+      } catch (error) {
+        if (token) {
+          abortTransition(token)
+        }
+        setBattleError(error instanceof Error ? error.message : 'Failed to initialize battle')
+      } finally {
+        if (acceptedBattleTransitionRef.current === transitionKey) {
+          acceptedBattleTransitionRef.current = null
+        }
+      }
+    },
+    [abortTransition, beginCover, navigate],
+  )
+
+  const { muted: musicMuted, volume: musicVolume, setMuted: setMusicMuted, setVolume: setMusicVolume } = useAudioSettings()
   const [settingsOpen, setSettingsOpen] = useState(false)
   const musicRef = useRef<HTMLAudioElement | null>(null)
 
@@ -268,9 +311,17 @@ export function WorldPage() {
     return `${worldMap.width}\n${worldMap.height}\n${worldMap.tileSize}\n${worldMap.rows.join('\n')}\n`
   }, [worldMap])
 
+  const devBattleUserByID = useMemo(() => {
+    return new Map(devBattleUsers.map((user) => [user.userId, user]))
+  }, [devBattleUsers])
+
+  const battleEligibleIDs = useMemo(() => {
+    return new Set(devBattleUsers.map((user) => user.userId))
+  }, [devBattleUsers])
+
   const players = useMemo<WorldPlayer[]>(() => {
     return snapshotPlayers.map((playerState) => {
-      const profile = resolveDisplayProfile(playerState.id)
+      const profile = resolveDisplayProfile(playerState.id, devBattleUserByID)
       return {
         id: playerState.id,
         username: profile.username,
@@ -282,7 +333,7 @@ export function WorldPage() {
         isSelf: selfPlayerId !== null && playerState.id === selfPlayerId,
       }
     })
-  }, [selfPlayerId, snapshotPlayers])
+  }, [devBattleUserByID, selfPlayerId, snapshotPlayers])
 
   // keep selection stable if target disappears
   useEffect(() => {
@@ -322,6 +373,28 @@ export function WorldPage() {
     if (!musicMuted) void music.play().catch(() => {})
   }, [musicMuted, musicVolume])
 
+  useEffect(() => {
+    selfPlayerIdRef.current = selfPlayerId
+  }, [selfPlayerId])
+
+  useEffect(() => {
+    let cancelled = false
+    setDevBattleUsersError(null)
+    getDevBattleUsers()
+      .then((users) => {
+        if (cancelled) return
+        setDevBattleUsers(users)
+      })
+      .catch((error) => {
+        if (cancelled) return
+        setDevBattleUsers([])
+        setDevBattleUsersError(error instanceof Error ? error.message : 'Failed to load battle users')
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [])
+
   // backend/world socket (main)
   useEffect(() => {
     setPresence('connecting')
@@ -333,10 +406,14 @@ export function WorldPage() {
     setEncounters([])
     setSelfPlayerId(null)
     setSelectedPlayerId(null)
+    setIncomingInvite(null)
+    setOutgoingInvite(null)
+    setIsRespondingInvite(false)
     setBattleError(null)
-    setIsCreatingBattle(false)
+    setIsCreatingWildBattle(false)
 
     const api = new WorldSocketApi(worldWSURL)
+    worldApiRef.current = api
     const removeKeyboard = api.bindKeyboardInput(window)
     const unsubscribe = api.subscribe((event) => {
       switch (event.type) {
@@ -345,6 +422,8 @@ export function WorldPage() {
           return
         case 'closed':
           setPresence('closed')
+          setOutgoingInvite(null)
+          setIncomingInvite(null)
           return
         case 'error':
           setWorldError(event.error)
@@ -355,7 +434,7 @@ export function WorldPage() {
           if (event.map) setWorldMap(event.map)
           if (event.pokemons) setEncounters(event.pokemons)
           return
-        case 'player_added':
+        case 'player_added': {
           setSelfPlayerId(event.playerId)
           if (event.map) setWorldMap(event.map)
           if (event.pokemons) setEncounters(event.pokemons)
@@ -365,6 +444,7 @@ export function WorldPage() {
             setSnapshotPlayers(prev => upsertSnapshotPlayer(prev, player))
           }
           return
+        }
         case 'player_disconnected':
           setSelfPlayerId(null)
           return
@@ -373,6 +453,58 @@ export function WorldPage() {
           if (event.map) setWorldMap(event.map)
           if (event.snapshot) setSnapshotPlayers(event.snapshot.players)
           if (event.pokemons) setEncounters(event.pokemons)
+          return
+        case 'battle_invite_received':
+          setIncomingInvite({
+            inviteId: event.inviteId,
+            fromPlayerId: event.fromPlayerId,
+            expiresAt: event.expiresAt,
+          })
+          setBattleError(null)
+          return
+        case 'battle_invite_pending':
+          setOutgoingInvite({
+            inviteId: event.inviteId,
+            toPlayerId: event.toPlayerId,
+            expiresAt: event.expiresAt,
+          })
+          setBattleError(null)
+          return
+        case 'battle_invite_rejected':
+          setOutgoingInvite((current) => (current && current.inviteId === event.inviteId ? null : current))
+          setBattleError(`Battle invite rejected by ${shortNameFromID(event.byPlayerId)}.`)
+          return
+        case 'battle_invite_expired':
+          setOutgoingInvite((current) => (current && current.inviteId === event.inviteId ? null : current))
+          setIncomingInvite((current) => (current && current.inviteId === event.inviteId ? null : current))
+          setIsRespondingInvite(false)
+          setBattleError('Battle invite expired.')
+          return
+        case 'battle_invite_failed':
+          setOutgoingInvite((current) => {
+            if (event.inviteId.length === 0) return null
+            return current && current.inviteId === event.inviteId ? null : current
+          })
+          setIncomingInvite((current) => {
+            if (event.inviteId.length === 0) return current
+            return current && current.inviteId === event.inviteId ? null : current
+          })
+          setIsRespondingInvite(false)
+          setBattleError(event.reason)
+          return
+        case 'battle_invite_accepted':
+          setOutgoingInvite(null)
+          setIncomingInvite(null)
+          setIsRespondingInvite(false)
+          if (!selfPlayerIdRef.current) {
+            setBattleError('Battle accepted but local player id is unavailable.')
+            return
+          }
+          if (!event.battleId) {
+            setBattleError('Battle accepted without a valid battle id.')
+            return
+          }
+          void transitionToAcceptedBattle(event.battleId)
           return
       }
     })
@@ -383,8 +515,24 @@ export function WorldPage() {
       unsubscribe()
       removeKeyboard()
       api.disconnect()
+      if (worldApiRef.current === api) {
+        worldApiRef.current = null
+      }
     }
-  }, [worldWSURL])
+  }, [transitionToAcceptedBattle, worldWSURL])
+
+  useEffect(() => {
+    if (!transitionToken) {
+      return
+    }
+    if (presence !== 'connected') {
+      return
+    }
+    if (!selfPlayerId) {
+      return
+    }
+    markRouteReady(transitionToken)
+  }, [markRouteReady, presence, selfPlayerId, transitionToken])
 
   const selfPlayer = useMemo(() => {
     if (!selfPlayerId) return null
@@ -407,19 +555,74 @@ export function WorldPage() {
     return nearest?.player ?? null
   }, [players, selfPlayer])
 
+  const nearbyEncounter = useMemo(() => {
+    if (!selfPlayer) return null
+    let nearest: { encounter: WorldEncounter; distance: number } | null = null
+    for (const encounter of encounters) {
+      const distance = Math.hypot(
+        selfPlayer.position.x - encounter.tile.x,
+        selfPlayer.position.y - encounter.tile.y,
+      )
+      if (distance > BATTLE_PROXIMITY_TILES) continue
+      if (!nearest || distance < nearest.distance) nearest = { encounter, distance }
+    }
+    return nearest?.encounter ?? null
+  }, [encounters, selfPlayer])
+
   const handleInviteToBattle = () => {
-    if (!selfPlayer || !nearbyPlayer || isCreatingBattle) return
-    setIsCreatingBattle(true)
+    if (!selfPlayer || !nearbyPlayer || outgoingInvite || incomingInvite || isRespondingInvite || isTransitioning) return
+    if (!isBattleEligiblePlayerID(selfPlayer.id, battleEligibleIDs)) {
+      setBattleError('Your player is not battle-eligible.')
+      return
+    }
+    if (!isBattleEligiblePlayerID(nearbyPlayer.id, battleEligibleIDs)) {
+      setBattleError('Target player is not battle-eligible for PvP.')
+      return
+    }
+    if (!worldApiRef.current) {
+      setBattleError('World socket is not connected yet.')
+      return
+    }
+    setBattleError(null)
+    worldApiRef.current.requestBattleInvite(nearbyPlayer.id)
+  }
+
+  const handleStartWildBattle = async () => {
+    if (!selfPlayer || !nearbyEncounter || isCreatingWildBattle || isTransitioning) return
+    if (!isBattleEligiblePlayerID(selfPlayer.id, battleEligibleIDs)) {
+      setBattleError('Your player is not battle-eligible.')
+      return
+    }
+
+    setIsCreatingWildBattle(true)
     setBattleError(null)
 
-    createDevBattle(selfPlayer.id, nearbyPlayer.id)
-      .then((result) => {
-        navigate(`/battle/${result.battleId}?userId=${encodeURIComponent(selfPlayer.id)}`)
+    let token: string | null = null
+    try {
+      token = await beginCover('Preparing battle...')
+      const result = await createDevWildBattle(nearbyEncounter.id, nearbyEncounter.species)
+      navigate(`/battle/${result.battleId}`, {
+        state: { transitionToken: token },
       })
-      .catch((error) => {
-        setBattleError(error instanceof Error ? error.message : 'Failed to initialize battle')
-      })
-      .finally(() => setIsCreatingBattle(false))
+    } catch (error) {
+      if (token) {
+        abortTransition(token)
+      }
+      setBattleError(error instanceof Error ? error.message : 'Failed to initialize wild battle')
+    } finally {
+      setIsCreatingWildBattle(false)
+    }
+  }
+
+  const handleIncomingInviteResponse = (accept: boolean) => {
+    if (!incomingInvite || !worldApiRef.current || isRespondingInvite) return
+    setIsRespondingInvite(true)
+    setBattleError(null)
+    worldApiRef.current.respondToBattleInvite(incomingInvite.inviteId, accept)
+    if (!accept) {
+      setIncomingInvite(null)
+      setIsRespondingInvite(false)
+    }
   }
 
   return (
@@ -427,6 +630,12 @@ export function WorldPage() {
       <section className="world-main">
         <header className="world-header">
           <h1>CS Term Fighter World</h1>
+          <p>
+            Signed in as <strong>{user?.username ?? 'Unknown'}</strong>{' '}
+            <button className="player-battle-button" type="button" onClick={() => void logout()}>
+              Log out
+            </button>
+          </p>
           <p>
             Backend-authoritative navigation (WASD/arrows). Connection: <strong>{presence}</strong>
             {worldId ? (
@@ -463,6 +672,25 @@ export function WorldPage() {
           ) : (
             <p>No opponent in battle range (within {BATTLE_PROXIMITY_TILES} tiles).</p>
           )}
+          {nearbyEncounter ? (
+            <p>
+              Nearby wild encounter: <strong>{nearbyEncounter.species}</strong>
+            </p>
+          ) : (
+            <p>No wild encounter in battle range (within {BATTLE_PROXIMITY_TILES} tiles).</p>
+          )}
+          {devBattleUsersError ? <p className="player-panel-muted">Battle user lookup error: {devBattleUsersError}</p> : null}
+          {outgoingInvite ? (
+            <p>
+              Battle invite pending for <code>{outgoingInvite.toPlayerId}</code>
+              {outgoingInvite.expiresAt ? ` (expires ${outgoingInvite.expiresAt})` : ''}.
+            </p>
+          ) : null}
+          {incomingInvite ? (
+            <p>
+              Incoming battle invite from <code>{incomingInvite.fromPlayerId}</code>.
+            </p>
+          ) : null}
           {battleError ? <p className="player-panel-muted">Battle init error: {battleError}</p> : null}
         </header>
 
@@ -487,13 +715,17 @@ export function WorldPage() {
             selfPlayer={selfPlayer}
             inspectedPlayer={selectedPlayer}
             proximityTarget={nearbyPlayer}
-            isCreatingBattle={isCreatingBattle}
+            nearbyEncounter={nearbyEncounter}
+            isCreatingBattle={Boolean(outgoingInvite) || isRespondingInvite}
+            isCreatingWildBattle={isCreatingWildBattle}
             onInviteToBattle={handleInviteToBattle}
+            onStartWildBattle={handleStartWildBattle}
           />
           ) : (
             <aside className="player-panel">
               <h2>Your Player</h2>
               <p className="player-panel-muted">Waiting for player join confirmation from world server...</p>
+              {worldError ? <p className="player-panel-muted">World error: {worldError}</p> : null}
             </aside>
           )}
         </div>
@@ -501,6 +733,34 @@ export function WorldPage() {
           <InventoryPanel terms={MOCK_OWNED_TERMS} />
         </div>
       </aside>
+
+      {incomingInvite ? (
+        <div className="settings-menu" role="dialog" aria-modal="true" aria-label="Battle invitation">
+          <h3>Battle Invitation</h3>
+          <p>
+            <code>{incomingInvite.fromPlayerId}</code> invited you to battle.
+          </p>
+          {incomingInvite.expiresAt ? <p>Expires at: {incomingInvite.expiresAt}</p> : null}
+          <div className="settings-row">
+            <button
+              className="player-battle-button"
+              type="button"
+              onClick={() => handleIncomingInviteResponse(true)}
+              disabled={isRespondingInvite}
+            >
+              {isRespondingInvite ? 'Accepting...' : 'Accept'}
+            </button>
+            <button
+              className="player-battle-button"
+              type="button"
+              onClick={() => handleIncomingInviteResponse(false)}
+              disabled={isRespondingInvite}
+            >
+              Decline
+            </button>
+          </div>
+        </div>
+      ) : null}
 
       <button className="settings-fab" onClick={() => setSettingsOpen(true)} aria-label="Open settings">
         <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -559,9 +819,17 @@ function upsertSnapshotPlayer(players: SnapshotPlayer[], player: SnapshotPlayer)
   return next
 }
 
-function resolveDisplayProfile(id: string): DevParticipant {
-  const known = DEV_PROFILE_BY_ID.get(id)
-  if (known) return known
+function resolveDisplayProfile(id: string, knownProfiles: Map<string, DevBattleUser>): DisplayProfile {
+  const known = knownProfiles.get(id)
+  if (known) {
+    return {
+      id: known.userId,
+      username: known.username,
+      elo: known.elo,
+      avatarUrl: known.avatarUrl || DEFAULT_AVATAR,
+      color: colorFromID(known.userId),
+    }
+  }
   return {
     id,
     username: shortNameFromID(id),
@@ -575,6 +843,13 @@ function shortNameFromID(id: string): string {
   if (id.length === 0) return 'guest'
   if (id.length <= 10) return id
   return `${id.slice(0, 8)}...`
+}
+
+function isBattleEligiblePlayerID(playerID: string, eligibleIDs: Set<string>): boolean {
+  const trimmed = playerID.trim()
+  if (!UUID_LIKE_PATTERN.test(trimmed)) return false
+  if (eligibleIDs.size === 0) return true
+  return eligibleIDs.has(trimmed)
 }
 
 function colorFromID(id: string): string {

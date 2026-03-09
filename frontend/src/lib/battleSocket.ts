@@ -5,15 +5,14 @@ export type BattleConnectionState = 'connecting' | 'connected' | 'disconnected'
 
 type BattleSocketParams = {
   battleId: string
-  userId: string
   onSnapshot: (battle: BattleState) => void
   onError: (message: string) => void
   onConnectionChange: (state: BattleConnectionState) => void
 }
 
 export function connectBattleSocket(params: BattleSocketParams): () => void {
-  const { battleId, userId, onSnapshot, onError, onConnectionChange } = params
-  const socket = new WebSocket(getBattleWsUrl(battleId, userId))
+  const { battleId, onSnapshot, onError, onConnectionChange } = params
+  const socket = new WebSocket(getBattleWsUrl(battleId))
 
   onConnectionChange('connecting')
 

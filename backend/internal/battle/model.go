@@ -23,7 +23,12 @@ type BattleMove struct {
 type BattleTermState struct {
 	OwnedTermID string       `json:"ownedTermId"`
 	Name        string       `json:"name"`
+	Nickname    string       `json:"nickname,omitempty"`
+	TermKey     string       `json:"termKey,omitempty"`
+	Rarity      string       `json:"rarity,omitempty"`
+	ImageURL    string       `json:"imageUrl,omitempty"`
 	Level       int          `json:"level"`
+	XP          int          `json:"xp"`
 	HP          int          `json:"hp"`
 	MaxHP       int          `json:"maxHp"`
 	Power       int          `json:"power"`

@@ -6,8 +6,24 @@ const API_BASE =
 
 type JsonObject = Record<string, unknown>
 
+export type DevBattleUser = {
+  userId: string
+  username: string
+  elo: number
+  avatarUrl?: string
+  termCount: number
+}
+
+export type AuthUser = {
+  userId: string
+  username: string
+  email?: string
+  avatarUrl?: string
+}
+
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   const response = await fetch(`${API_BASE}${path}`, {
+    credentials: 'include',
     ...init,
     headers: {
       'Content-Type': 'application/json',
@@ -31,38 +47,58 @@ export function createDevBattle(playerAId: string, playerBId: string): Promise<C
   })
 }
 
+export function createDevWildBattle(encounterId: string, species: string): Promise<CreateBattleResponse> {
+  return request('/api/dev/wild-battles', {
+    method: 'POST',
+    body: JSON.stringify({ encounterId, species }),
+  })
+}
+
+export function getDevBattleUsers(limit = 64): Promise<DevBattleUser[]> {
+  const safeLimit = Number.isFinite(limit) && limit > 0 ? Math.min(Math.floor(limit), 100) : 64
+  return request<{ users?: DevBattleUser[] }>(`/api/dev/battle-users?limit=${safeLimit}`).then((payload) =>
+    Array.isArray(payload.users) ? payload.users : [],
+  )
+}
+
 export function getBattle(battleId: string): Promise<BattleState> {
   return request(`/api/battles/${battleId}`)
 }
 
-export function submitMove(battleId: string, playerId: string, moveId: string): Promise<BattleState> {
+export function submitMove(battleId: string, moveId: string): Promise<BattleState> {
   return request(`/api/battles/${battleId}/actions`, {
     method: 'POST',
-    headers: { 'X-User-Id': playerId },
-    body: JSON.stringify({ playerId, actionType: 'MOVE', moveId }),
+    body: JSON.stringify({ actionType: 'MOVE', moveId }),
   })
 }
 
-export function selectActiveTerm(battleId: string, playerId: string, termId: string): Promise<BattleState> {
+export function selectActiveTerm(battleId: string, termId: string): Promise<BattleState> {
   return request(`/api/battles/${battleId}/select-active-term`, {
     method: 'POST',
-    headers: { 'X-User-Id': playerId },
-    body: JSON.stringify({ playerId, termId }),
+    body: JSON.stringify({ termId }),
   })
 }
 
-export function forfeitBattle(battleId: string, playerId: string): Promise<BattleState> {
+export function forfeitBattle(battleId: string): Promise<BattleState> {
   return request(`/api/battles/${battleId}/forfeit`, {
     method: 'POST',
-    headers: { 'X-User-Id': playerId },
-    body: JSON.stringify({ playerId }),
+    body: JSON.stringify({}),
   })
 }
 
-export function getBattleWsUrl(battleId: string, userId: string): string {
+export function getBattleWsUrl(battleId: string): string {
   const apiBase = new URL(API_BASE)
   const wsProtocol = apiBase.protocol === 'https:' ? 'wss:' : 'ws:'
-  const url = new URL(`${wsProtocol}//${apiBase.host}/ws/battles/${battleId}`)
-  url.searchParams.set('userId', userId)
-  return url.toString()
+  return `${wsProtocol}//${apiBase.host}/ws/battles/${battleId}`
+}
+
+export function getAuthMe(): Promise<AuthUser> {
+  return request<AuthUser>('/api/auth/me')
+}
+
+export function logoutAuth(): Promise<{ status: string }> {
+  return request<{ status: string }>('/api/auth/logout', {
+    method: 'POST',
+    body: JSON.stringify({}),
+  })
 }

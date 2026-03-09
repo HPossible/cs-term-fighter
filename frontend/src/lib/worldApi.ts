@@ -1,0 +1,19 @@
+import type { WorldEncounter } from '../types/world.js'
+
+const WORLD_API_BASE =
+  ((import.meta as ImportMeta & { env?: Record<string, string | undefined> }).env?.VITE_WORLD_API_BASE_URL as string | undefined)
+  ?? 'http://localhost:8080'
+
+type EncounterListResponse = {
+  worldId: string
+  encounters: WorldEncounter[]
+}
+
+export async function getWorldEncounters(): Promise<WorldEncounter[]> {
+  const response = await fetch(`${WORLD_API_BASE}/api/encounters`)
+  if (!response.ok) {
+    throw new Error(`Failed to load encounters (${response.status})`)
+  }
+  const payload = (await response.json()) as EncounterListResponse
+  return Array.isArray(payload.encounters) ? payload.encounters : []
+}
