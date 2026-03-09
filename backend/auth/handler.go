@@ -1,6 +1,8 @@
 package auth
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"net/http"
 	"os"
@@ -50,11 +52,40 @@ func HandleGoogleCallback(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "failed to fetch user info", http.StatusBadGateway)
 		return
 	}
+	if _, err := json.Marshal(userInfo); err != nil {
+		http.Error(w, "failed to process user info", http.StatusBadGateway)
+		return
+	}
 
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(http.StatusOK)
-	_ = json.NewEncoder(w).Encode(map[string]any{
-		"message":   "google oauth callback handled",
-		"user_info": userInfo,
+	sessionToken, err := generateOpaqueSessionToken()
+	if err != nil {
+		http.Error(w, "failed to generate session token", http.StatusInternalServerError)
+		return
+	}
+
+	http.SetCookie(w, &http.Cookie{
+		Name:     "session_token",
+		Value:    sessionToken,
+		Path:     "/",
+		HttpOnly: true,
+		Secure:   os.Getenv("COOKIE_SECURE") == "true",
+		SameSite: http.SameSiteLaxMode,
+		MaxAge:   60 * 60 * 24,
 	})
+
+	origin := os.Getenv("FRONTEND_ORIGIN")
+	if origin == "" {
+		origin = "http://localhost:5173"
+	}
+	successURL := origin + "/world"
+
+	http.Redirect(w, r, successURL, http.StatusFound)
+}
+
+func generateOpaqueSessionToken() (string, error) {
+	buf := make([]byte, 32)
+	if _, err := rand.Read(buf); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(buf), nil
 }
