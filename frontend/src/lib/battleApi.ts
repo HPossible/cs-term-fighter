@@ -2,7 +2,7 @@ import type { BattleState, CreateBattleResponse } from '../types/battle.js'
 
 const API_BASE =
   ((import.meta as ImportMeta & { env?: Record<string, string | undefined> }).env?.VITE_API_BASE_URL as string | undefined)
-  ?? 'http://localhost:3001'
+  ?? ''
 
 type JsonObject = Record<string, unknown>
 
@@ -87,7 +87,10 @@ export function forfeitBattle(battleId: string): Promise<BattleState> {
 }
 
 export function getBattleWsUrl(battleId: string): string {
-  const apiBase = new URL(API_BASE)
+  const apiBase =
+    API_BASE && API_BASE.length > 0
+      ? new URL(API_BASE)
+      : new URL(window.location.origin)
   const wsProtocol = apiBase.protocol === 'https:' ? 'wss:' : 'ws:'
   return `${wsProtocol}//${apiBase.host}/ws/battles/${battleId}`
 }
