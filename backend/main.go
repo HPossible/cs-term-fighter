@@ -72,11 +72,12 @@ func main() {
 	wsHandler := realtime.NewBattleWSHandler(battleService, hub)
 
 	appRouter := apihttp.NewRouter(battleHandlers, wsHandler, db, redisClient)
+	authHandler := &auth.Handler{DB: db}
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /", handleRoot)
 	mux.HandleFunc("GET /auth/google", auth.HandleGoogleLogin)
-	mux.HandleFunc("GET /auth/google/callback", auth.HandleGoogleCallback)
+	mux.HandleFunc("GET /auth/google/callback", authHandler.HandleGoogleCallback)
 	mux.Handle("/", appRouter)
 
 	addr := fmt.Sprintf(":%d", cfg.Port)

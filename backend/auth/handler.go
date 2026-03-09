@@ -7,7 +7,14 @@ import (
 	"net/http"
 	"os"
 	"time"
+
+	dbinit "cs-term-fighter/backend/db/init"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
+
+type Handler struct {
+	DB *pgxpool.Pool
+}
 
 func HandleGoogleLogin(w http.ResponseWriter, r *http.Request) {
 	clientID := os.Getenv("GOOGLE_CLIENT_ID")
@@ -20,7 +27,12 @@ func HandleGoogleLogin(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, buildGoogleAuthURL(clientID, redirectURI), http.StatusFound)
 }
 
-func HandleGoogleCallback(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) HandleGoogleCallback(w http.ResponseWriter, r *http.Request) {
+	if h == nil || h.DB == nil {
+		http.Error(w, "database not configured", http.StatusInternalServerError)
+		return
+	}
+
 	if oauthErr := r.URL.Query().Get("error"); oauthErr != "" {
 		http.Error(w, "google oauth error: "+oauthErr, http.StatusBadRequest)
 		return
@@ -57,9 +69,26 @@ func HandleGoogleCallback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	displayName, _ := userInfo["name"].(string)
+	email, _ := userInfo["email"].(string)
+	externalAuthID, _ := userInfo["sub"].(string)
+	profileImageURL, _ := userInfo["picture"].(string)
+
+	ctx := r.Context()
+	userID, err := dbinit.InsertUser(ctx, h.DB, displayName, email, externalAuthID, profileImageURL)
+	if err != nil {
+		http.Error(w, "failed to insert user", http.StatusInternalServerError)
+		return
+	}
+
 	sessionToken, err := generateOpaqueSessionToken()
 	if err != nil {
 		http.Error(w, "failed to generate session token", http.StatusInternalServerError)
+		return
+	}
+	sessionTTL := 24 * time.Hour
+	if err := dbinit.AddSessionID(ctx, h.DB, userID, sessionToken, sessionTTL); err != nil {
+		http.Error(w, "failed to create session", http.StatusInternalServerError)
 		return
 	}
 
@@ -70,7 +99,7 @@ func HandleGoogleCallback(w http.ResponseWriter, r *http.Request) {
 		HttpOnly: true,
 		Secure:   os.Getenv("COOKIE_SECURE") == "true",
 		SameSite: http.SameSiteLaxMode,
-		MaxAge:   60 * 60 * 24,
+		MaxAge:   int(sessionTTL.Seconds()),
 	})
 
 	origin := os.Getenv("FRONTEND_ORIGIN")
