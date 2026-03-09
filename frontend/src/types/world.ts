@@ -9,7 +9,7 @@ export type WorldConfig = {
   tileSize: number
 }
 
-export type TileType = 'path' | 'grass' | 'tall_grass' | 'tree' | 'flower' | 'rock' | 'water'
+export type TileType = 'path' | 'grass' | 'tall_grass' | 'tree' | 'flower' | 'rock' | 'water' | 'bridge'
 
 export type TerrainTile = {
   x: number
@@ -26,4 +26,10 @@ export type WorldPlayer = {
   position: GridPosition
   renderPosition?: GridPosition
   isSelf?: boolean
+}
+
+export type WorldEncounter = {
+  id: string
+  species: string
+  tile: GridPosition
 }

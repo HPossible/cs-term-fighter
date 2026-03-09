@@ -1,4 +1,4 @@
-import type { GridPosition } from '../types/world'
+import type { GridPosition, WorldEncounter } from '../types/world'
 
 export type MovementInput = {
   up: boolean
@@ -7,30 +7,19 @@ export type MovementInput = {
   right: boolean
 }
 
-export type WorldPoint = {
-  x: number
-  y: number
-}
-
-export type AddPlayerRequest = {
-  playerId?: string
-  spawn?: WorldPoint
-}
-
 export type WorldMapState = {
   width: number
   height: number
   tileSize: number
   walkable: boolean[]
+  rows?: string[]
+  text?: string
 }
 
 export type SnapshotPlayer = {
   id: string
-  pos: WorldPoint
   tile: GridPosition
   inputMask: number
-  speed: number
-  radius: number
   lastHitTerrain: boolean
   lastBlockedByPeer: boolean
   lastEnteredTile: boolean
@@ -53,20 +42,30 @@ export type WorldSocketEvent =
   | { type: 'open' }
   | { type: 'closed'; code: number; reason: string; wasClean: boolean }
   | { type: 'error'; error: string }
-  | { type: 'connected'; worldId: string; map?: WorldMapState }
-  | { type: 'player_added'; worldId: string; playerId: string; player?: SnapshotPlayer; map?: WorldMapState }
+  | { type: 'connected'; worldId: string; map?: WorldMapState; pokemons?: WorldEncounter[] }
+  | {
+      type: 'player_added'
+      worldId: string
+      playerId: string
+      player?: SnapshotPlayer
+      map?: WorldMapState
+      pokemons?: WorldEncounter[]
+    }
   | { type: 'player_disconnected'; worldId: string }
-  | { type: 'world_tick'; worldId: string; tick: number; snapshot?: WorldSnapshot; map?: WorldMapState }
+  | {
+      type: 'world_tick'
+      worldId: string
+      tick: number
+      snapshot?: WorldSnapshot
+      map?: WorldMapState
+      pokemons?: WorldEncounter[]
+    }
 
-type RawVec2 = { X: number; Y: number }
 type RawTilePos = { X: number; Y: number }
 type RawPlayerState = {
   ID: string
-  Pos: RawVec2
   Tile: RawTilePos
   Input: number
-  Speed: number
-  Radius: number
   LastHitTerrain: boolean
   LastBlockedByPeer: boolean
   LastEnteredTile: boolean
@@ -79,7 +78,19 @@ type RawSnapshot = {
   Players: RawPlayerState[]
   Occupancy: RawTileOccupancy[]
 }
-type RawMapState = { width: number; height: number; tileSize: number; walkable: boolean[] }
+type RawMapState = {
+  width: number
+  height: number
+  tileSize: number
+  walkable: boolean[]
+  rows?: string[]
+  text?: string
+}
+type RawWildPokemon = {
+  id: string
+  species: string
+  tile: RawTilePos
+}
 
 const EMPTY_INPUT: MovementInput = {
   up: false,
@@ -173,17 +184,6 @@ export class WorldSocketApi {
     return () => {
       this.listeners.delete(listener)
     }
-  }
-
-  addPlayer(request: AddPlayerRequest = {}): void {
-    const payload: Record<string, unknown> = { type: 'add_player' }
-    if (request.playerId && request.playerId.length > 0) {
-      payload.playerId = request.playerId
-    }
-    if (request.spawn) {
-      payload.spawn = { x: request.spawn.x, y: request.spawn.y }
-    }
-    this.send(payload)
   }
 
   sendInput(input: MovementInput): void {
@@ -289,6 +289,7 @@ function decodeServerMessage(value: unknown): WorldSocketEvent | null {
       type: 'connected',
       worldId: asString(value.worldId) ?? '',
       map: mapFromRaw(value.map),
+      pokemons: pokemonsFromRaw(value.pokemons),
     }
   }
 
@@ -299,6 +300,7 @@ function decodeServerMessage(value: unknown): WorldSocketEvent | null {
       playerId: asString(value.playerId) ?? '',
       map: mapFromRaw(value.map),
       player: playerFromRaw(value.player),
+      pokemons: pokemonsFromRaw(value.pokemons),
     }
   }
 
@@ -316,6 +318,7 @@ function decodeServerMessage(value: unknown): WorldSocketEvent | null {
       tick: asNumber(value.tick) ?? 0,
       map: mapFromRaw(value.map),
       snapshot: snapshotFromRaw(value.snapshot),
+      pokemons: pokemonsFromRaw(value.pokemons),
     }
   }
 
@@ -331,11 +334,21 @@ function mapFromRaw(value: unknown): WorldMapState | undefined {
     return undefined
   }
 
+  const rows =
+    Array.isArray(raw.rows) &&
+    raw.rows.length === raw.height &&
+    raw.rows.every((entry): entry is string => typeof entry === 'string' && entry.length === raw.width)
+      ? raw.rows
+      : undefined
+  const text = typeof raw.text === 'string' ? raw.text : undefined
+
   return {
     width: raw.width,
     height: raw.height,
     tileSize: raw.tileSize,
     walkable: raw.walkable.map((entry) => Boolean(entry)),
+    rows,
+    text,
   }
 }
 
@@ -359,27 +372,45 @@ function snapshotFromRaw(value: unknown): WorldSnapshot | undefined {
   }
 }
 
+function pokemonsFromRaw(value: unknown): WorldEncounter[] | undefined {
+  if (!Array.isArray(value)) {
+    return undefined
+  }
+
+  const out: WorldEncounter[] = []
+  for (const item of value) {
+    if (!isRecord(item)) {
+      continue
+    }
+    const raw = item as Partial<RawWildPokemon>
+    const id = asString(raw.id)
+    const species = asString(raw.species)
+    const tile = tileFromRaw(raw.tile)
+    if (!id || !species || !tile) {
+      continue
+    }
+    out.push({ id, species, tile })
+  }
+  return out
+}
+
 function playerFromRaw(value: unknown): SnapshotPlayer | undefined {
   if (!isRecord(value)) {
     return undefined
   }
   const raw = value as Partial<RawPlayerState>
-  if (typeof raw.ID !== 'string' || !isRecord(raw.Pos) || !isRecord(raw.Tile)) {
+  if (typeof raw.ID !== 'string' || !isRecord(raw.Tile)) {
     return undefined
   }
-  const pos = vec2FromRaw(raw.Pos)
   const tile = tileFromRaw(raw.Tile)
-  if (!pos || !tile) {
+  if (!tile) {
     return undefined
   }
 
   return {
     id: raw.ID,
-    pos,
     tile,
     inputMask: typeof raw.Input === 'number' ? raw.Input : 0,
-    speed: typeof raw.Speed === 'number' ? raw.Speed : 0,
-    radius: typeof raw.Radius === 'number' ? raw.Radius : 0,
     lastHitTerrain: Boolean(raw.LastHitTerrain),
     lastBlockedByPeer: Boolean(raw.LastBlockedByPeer),
     lastEnteredTile: Boolean(raw.LastEnteredTile),
@@ -404,17 +435,6 @@ function occupancyFromRaw(value: unknown): SnapshotOccupancy | undefined {
     tile,
     playerIDs: raw.PlayerIDs.filter((entry): entry is string => typeof entry === 'string'),
   }
-}
-
-function vec2FromRaw(value: unknown): WorldPoint | undefined {
-  if (!isRecord(value)) {
-    return undefined
-  }
-  const raw = value as Partial<RawVec2>
-  if (typeof raw.X !== 'number' || typeof raw.Y !== 'number') {
-    return undefined
-  }
-  return { x: raw.X, y: raw.Y }
 }
 
 function tileFromRaw(value: unknown): GridPosition | undefined {

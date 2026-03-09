@@ -3,6 +3,8 @@ package main
 import (
 	"context"
 	"fmt"
+	"cs-term-fighter/backend/auth"
+	"encoding/json"
 	"log"
 	"net/http"
 	"time"
@@ -69,10 +71,30 @@ func main() {
 	battleHandlers := handlers.NewBattleHandlers(battleService, cfg.BattleDevMode)
 	wsHandler := realtime.NewBattleWSHandler(battleService, hub)
 
-	router := apihttp.NewRouter(battleHandlers, wsHandler, db, redisClient)
+	appRouter := apihttp.NewRouter(battleHandlers, wsHandler, db, redisClient)
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /", handleRoot)
+	mux.HandleFunc("GET /auth/google", auth.HandleGoogleLogin)
+	mux.HandleFunc("GET /auth/google/callback", auth.HandleGoogleCallback)
+	mux.Handle("/", appRouter)
+
 	addr := fmt.Sprintf(":%d", cfg.Port)
 	log.Printf("backend listening on %s", addr)
-	if err := http.ListenAndServe(addr, router); err != nil {
+	if err := http.ListenAndServe(addr, mux); err != nil {
 		log.Fatal(err)
 	}
+}
+
+func handleRoot(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]string{
+		"status":  "ok",
+		"message": "cstermfighter API",
+	})
+}
+
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	json.NewEncoder(w).Encode(v)
 }

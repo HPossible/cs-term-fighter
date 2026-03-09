@@ -1,17 +1,52 @@
 package gamemap
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
-// Purpose: Verify TileAt returns correct tile kinds for in-bounds coordinates and rejects out-of-bounds lookups.
-func TestMapDef_TileAt_InBoundsAndOutOfBounds(t *testing.T) {
+func writeStationaryMapFile(t *testing.T, content string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "stationary_map.txt")
+	require.NoError(t, os.WriteFile(path, []byte(content), 0o644))
+	return path
+}
+
+// Purpose: Ensure StationaryMap can be initialized directly from the ASCII map file format.
+func TestNewStationaryMap_FromASCIIFile(t *testing.T) {
 	t.Parallel()
 
-	m, err := BuildPokemonMapFromASCII("tile_at", []string{
+	path := writeStationaryMapFile(t, "3\n2\n1\nS#~\nGHD\n")
+	m, err := NewStationaryMap("from_file", path)
+	require.NoError(t, err)
+
+	assert.Equal(t, "from_file", m.Name)
+	assert.Equal(t, 3, m.W)
+	assert.Equal(t, 2, m.H)
+	require.Len(t, m.Tiles, 2)
+	require.Len(t, m.Tiles[0], 3)
+	require.Len(t, m.Tiles[1], 3)
+
+	k, ok := m.TileAt(TilePos{X: 0, Y: 0})
+	require.True(t, ok)
+	assert.Equal(t, TilePath, k)
+	assert.True(t, m.IsWalkable(TilePos{X: 0, Y: 0}))
+
+	k, ok = m.TileAt(TilePos{X: 2, Y: 0})
+	require.True(t, ok)
+	assert.Equal(t, TileWater, k)
+	assert.False(t, m.IsWalkable(TilePos{X: 2, Y: 0}))
+}
+
+// Purpose: Verify TileAt returns correct tile kinds for in-bounds coordinates and rejects out-of-bounds lookups.
+func TestStationaryMap_TileAt_InBoundsAndOutOfBounds(t *testing.T) {
+	t.Parallel()
+
+	m, err := BuildStationaryMapFromASCII("tile_at", []string{
 		"S#",
 		"G~",
 	}, 1)
@@ -40,10 +75,10 @@ func TestMapDef_TileAt_InBoundsAndOutOfBounds(t *testing.T) {
 }
 
 // Purpose: Ensure ASCII builder maps tile symbols to both tile kinds and walkability correctly.
-func TestBuildPokemonMapFromASCII_ParsesKindsWalkabilityAndSpawn(t *testing.T) {
+func TestBuildStationaryMapFromASCII_ParsesKindsAndWalkability(t *testing.T) {
 	t.Parallel()
 
-	m, err := BuildPokemonMapFromASCII("example", []string{
+	m, err := BuildStationaryMapFromASCII("example", []string{
 		"S.G",
 		"#~H",
 		"..D",
@@ -51,13 +86,12 @@ func TestBuildPokemonMapFromASCII_ParsesKindsWalkabilityAndSpawn(t *testing.T) {
 	require.NoError(t, err)
 
 	assert.Equal(t, "example", m.Name)
-	require.NotNil(t, m.Grid)
-	assert.Equal(t, 3, m.Grid.W)
-	assert.Equal(t, 3, m.Grid.H)
-	assert.Equal(t, TilePos{X: 0, Y: 0}, m.PlayerSpawn)
-	require.Len(t, m.Tiles, 9)
-	require.NotNil(t, m.Encounters)
-	assert.Empty(t, m.Encounters)
+	assert.Equal(t, 3, m.W)
+	assert.Equal(t, 3, m.H)
+	require.Len(t, m.Tiles, 3)
+	for y := range m.Tiles {
+		require.Len(t, m.Tiles[y], 3)
+	}
 
 	type expect struct {
 		pos      TilePos
@@ -65,71 +99,47 @@ func TestBuildPokemonMapFromASCII_ParsesKindsWalkabilityAndSpawn(t *testing.T) {
 		walkable bool
 	}
 	cases := []expect{
-		{TilePos{X: 0, Y: 0}, TilePath, true},      // S
-		{TilePos{X: 1, Y: 0}, TilePath, true},      // .
-		{TilePos{X: 2, Y: 0}, TileGrass, true},     // G
-		{TilePos{X: 0, Y: 1}, TileWall, false},     // #
-		{TilePos{X: 1, Y: 1}, TileWater, false},    // ~
+		{TilePos{X: 0, Y: 0}, TilePath, true},       // S
+		{TilePos{X: 1, Y: 0}, TilePath, true},       // .
+		{TilePos{X: 2, Y: 0}, TileGrass, true},      // G
+		{TilePos{X: 0, Y: 1}, TileWall, false},      // #
+		{TilePos{X: 1, Y: 1}, TileWater, false},     // ~
 		{TilePos{X: 2, Y: 1}, TileHouseFloor, true}, // H
-		{TilePos{X: 2, Y: 2}, TileDoor, true},      // D
+		{TilePos{X: 2, Y: 2}, TileDoor, true},       // D
 	}
 
 	for _, tc := range cases {
 		kind, ok := m.TileAt(tc.pos)
 		require.True(t, ok, "TileAt(%v) should be in bounds", tc.pos)
 		assert.Equal(t, tc.kind, kind, "unexpected tile kind at %v", tc.pos)
-		assert.Equal(t, tc.walkable, m.Grid.IsWalkable(tc.pos), "unexpected walkability at %v", tc.pos)
+		assert.Equal(t, tc.walkable, m.IsWalkable(tc.pos), "unexpected walkability at %v", tc.pos)
 	}
 }
 
-// Purpose: Verify missing spawn markers fall back to the nearest walkable tile from the default spawn candidate.
-func TestBuildPokemonMapFromASCII_NoSpawnSnapsToNearestWalkable(t *testing.T) {
+// Purpose: Ensure legacy spawn markers are parsed as normal walkable path tiles.
+func TestBuildStationaryMapFromASCII_SpawnMarkerActsAsPathTile(t *testing.T) {
 	t.Parallel()
 
-	m, err := BuildPokemonMapFromASCII("no_spawn", []string{
+	m, err := BuildStationaryMapFromASCII("spawn_marker", []string{
 		"###",
-		"##.",
+		"#S#",
 		"###",
 	}, 1)
 	require.NoError(t, err)
 
-	// Default fallback is (1,1), which is blocked here; nearest walkable is to the right at (2,1).
-	assert.Equal(t, TilePos{X: 2, Y: 1}, m.PlayerSpawn)
-	assert.True(t, m.Grid.IsWalkable(m.PlayerSpawn))
-}
-
-// Purpose: Cover tiny maps where the default fallback spawn starts out-of-bounds but BFS still finds a walkable tile.
-func TestBuildPokemonMapFromASCII_TinyMapFallbackSpawnFromOutOfBounds(t *testing.T) {
-	t.Parallel()
-
-	m, err := BuildPokemonMapFromASCII("tiny", []string{"."}, 1)
-	require.NoError(t, err)
-
-	assert.Equal(t, TilePos{X: 0, Y: 0}, m.PlayerSpawn)
-	assert.True(t, m.Grid.IsWalkable(m.PlayerSpawn))
-}
-
-// Purpose: Pin current behavior when no explicit spawn exists and no walkable tile can be found nearby.
-func TestBuildPokemonMapFromASCII_NoSpawnNoWalkableKeepsFallback(t *testing.T) {
-	t.Parallel()
-
-	m, err := BuildPokemonMapFromASCII("all_blocked", []string{
-		"##",
-		"##",
-	}, 1)
-	require.NoError(t, err)
-
-	assert.Equal(t, TilePos{X: 1, Y: 1}, m.PlayerSpawn)
-	assert.False(t, m.Grid.IsWalkable(m.PlayerSpawn))
+	kind, ok := m.TileAt(TilePos{X: 1, Y: 1})
+	require.True(t, ok)
+	assert.Equal(t, TilePath, kind)
+	assert.True(t, m.IsWalkable(TilePos{X: 1, Y: 1}))
 }
 
 // Purpose: Ensure builder validation catches malformed ASCII definitions and invalid tile sizes.
-func TestBuildPokemonMapFromASCII_ValidationErrors(t *testing.T) {
+func TestBuildStationaryMapFromASCII_ValidationErrors(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
-		name string
-		rows  []string
+		name     string
+		rows     []string
 		tileSize float64
 	}{
 		{name: "empty", rows: nil, tileSize: 1},
@@ -142,66 +152,58 @@ func TestBuildPokemonMapFromASCII_ValidationErrors(t *testing.T) {
 		tc := tc
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			_, err := BuildPokemonMapFromASCII("bad", tc.rows, tc.tileSize)
+			_, err := BuildStationaryMapFromASCII("bad", tc.rows, tc.tileSize)
 			require.Error(t, err)
 		})
 	}
 }
 
-// Purpose: Verify the example Route 1 map builds expected dimensions, spawn, and grass encounter configuration.
-func TestNewRoute1_BuildsExpectedMapAndEncounters(t *testing.T) {
+// Purpose: Verify a representative map builds expected dimensions and terrain properties.
+func TestBuildStationaryMapFromASCII_BuildsExpectedMap(t *testing.T) {
 	t.Parallel()
 
-	m, err := NewRoute1(32)
+	rows := []string{
+		"################################",
+		"#..............GGGGGG..........#",
+		"#..S...........GGGGGG....~~~~..#",
+		"#..............GGGGGG....~~~~..#",
+		"#..............GGGGGG..........#",
+		"#..............GGGGGG..........#",
+		"#..................#############",
+		"#..................#HHHHHHHHHHH#",
+		"#..................#HHHHHHHHHHH#",
+		"#..................#HHHHHHHHHHH#",
+		"#..................#HHHHHHHHHHH#",
+		"####################HHHHHHHHHHH#",
+		"#..............................#",
+		"#........GGGGG........GGGGG....#",
+		"#........GGGGG........GGGGG....#",
+		"################################",
+	}
+	m, err := BuildStationaryMapFromASCII("route_like", rows, 32)
 	require.NoError(t, err)
 
-	assert.Equal(t, "route_1", m.Name)
-	require.NotNil(t, m.Grid)
-	assert.Equal(t, 32, m.Grid.W)
-	assert.Equal(t, 16, m.Grid.H)
-	require.Len(t, m.Tiles, m.Grid.W*m.Grid.H)
-	require.NotNil(t, m.Encounters)
-
-	// Spawn should be on a walkable path tile in the route.
-	assert.True(t, m.Grid.InBounds(m.PlayerSpawn))
-	assert.True(t, m.Grid.IsWalkable(m.PlayerSpawn))
-	spawnKind, ok := m.TileAt(m.PlayerSpawn)
-	require.True(t, ok)
-	assert.Equal(t, TilePath, spawnKind)
-
-	grassTable, ok := m.Encounters[TileGrass]
-	require.True(t, ok)
-	assert.InDelta(t, 0.15, grassTable.ChancePerStep, 1e-12)
-	require.Len(t, grassTable.Slots, 3)
-
-	totalWeight := 0
-	species := map[string]bool{}
-	for _, slot := range grassTable.Slots {
-		assert.NotEmpty(t, slot.Species)
-		assert.Greater(t, slot.MinLevel, 0)
-		assert.GreaterOrEqual(t, slot.MaxLevel, slot.MinLevel)
-		assert.Greater(t, slot.Weight, 0)
-		totalWeight += slot.Weight
-		species[slot.Species] = true
+	assert.Equal(t, "route_like", m.Name)
+	assert.Equal(t, 32, m.W)
+	assert.Equal(t, 16, m.H)
+	require.Len(t, m.Tiles, m.H)
+	for y := range m.Tiles {
+		require.Len(t, m.Tiles[y], m.W)
 	}
-	assert.Equal(t, 100, totalWeight)
-	assert.True(t, species["Pidgey"])
-	assert.True(t, species["Rattata"])
-	assert.True(t, species["Caterpie"])
 
 	// Spot-check a few representative terrain types exist and have expected movement properties.
 	grassKind, ok := m.TileAt(TilePos{X: 16, Y: 1}) // within "GGGGGG" strip
 	require.True(t, ok)
 	assert.Equal(t, TileGrass, grassKind)
-	assert.True(t, m.Grid.IsWalkable(TilePos{X: 16, Y: 1}))
+	assert.True(t, m.IsWalkable(TilePos{X: 16, Y: 1}))
 
 	waterKind, ok := m.TileAt(TilePos{X: 25, Y: 2}) // within "~~~~" strip
 	require.True(t, ok)
 	assert.Equal(t, TileWater, waterKind)
-	assert.False(t, m.Grid.IsWalkable(TilePos{X: 25, Y: 2}))
+	assert.False(t, m.IsWalkable(TilePos{X: 25, Y: 2}))
 
 	houseKind, ok := m.TileAt(TilePos{X: 22, Y: 7}) // within house area
 	require.True(t, ok)
 	assert.Equal(t, TileHouseFloor, houseKind)
-	assert.True(t, m.Grid.IsWalkable(TilePos{X: 22, Y: 7}))
+	assert.True(t, m.IsWalkable(TilePos{X: 22, Y: 7}))
 }
