@@ -8,7 +8,7 @@ import (
 	"os"
 	"time"
 
-	dbinit "cs-term-fighter/backend/db/init"
+	dbuser "cs-term-fighter/backend/db/user"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -75,7 +75,7 @@ func (h *Handler) HandleGoogleCallback(w http.ResponseWriter, r *http.Request) {
 	profileImageURL, _ := userInfo["picture"].(string)
 
 	ctx := r.Context()
-	userID, err := dbinit.InsertUser(ctx, h.DB, displayName, email, externalAuthID, profileImageURL)
+	userID, err := dbuser.InsertUser(ctx, h.DB, displayName, email, externalAuthID, profileImageURL)
 	if err != nil {
 		http.Error(w, "failed to insert user", http.StatusInternalServerError)
 		return
@@ -87,7 +87,7 @@ func (h *Handler) HandleGoogleCallback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	sessionTTL := 24 * time.Hour
-	if err := dbinit.AddSessionID(ctx, h.DB, userID, sessionToken, sessionTTL); err != nil {
+	if err := dbuser.AddSessionID(ctx, h.DB, userID, sessionToken, sessionTTL); err != nil {
 		http.Error(w, "failed to create session", http.StatusInternalServerError)
 		return
 	}
@@ -109,6 +109,35 @@ func (h *Handler) HandleGoogleCallback(w http.ResponseWriter, r *http.Request) {
 	successURL := origin + "/world"
 
 	http.Redirect(w, r, successURL, http.StatusFound)
+}
+
+func (h *Handler) HandleSessionCheck(w http.ResponseWriter, r *http.Request) {
+	if h == nil || h.DB == nil {
+		http.Error(w, "database not configured", http.StatusInternalServerError)
+		return
+	}
+
+	cookie, err := r.Cookie("session_token")
+	if err != nil || cookie.Value == "" {
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return
+	}
+
+	userID, ok, err := dbuser.ValidateSessionID(r.Context(), h.DB, cookie.Value)
+	if err != nil {
+		http.Error(w, "failed to validate session", http.StatusInternalServerError)
+		return
+	}
+	if !ok {
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusOK)
+	_ = json.NewEncoder(w).Encode(map[string]string{
+		"userId": userID,
+	})
 }
 
 func generateOpaqueSessionToken() (string, error) {

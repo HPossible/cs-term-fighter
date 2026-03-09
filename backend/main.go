@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"log"
 	"net/http"
+	"os"
 	"time"
 
 	"cs-term-fighter/backend/internal/battle"
@@ -78,11 +79,12 @@ func main() {
 	mux.HandleFunc("GET /", handleRoot)
 	mux.HandleFunc("GET /auth/google", auth.HandleGoogleLogin)
 	mux.HandleFunc("GET /auth/google/callback", authHandler.HandleGoogleCallback)
+	mux.HandleFunc("GET /auth/me", authHandler.HandleSessionCheck)
 	mux.Handle("/", appRouter)
 
 	addr := fmt.Sprintf(":%d", cfg.Port)
 	log.Printf("backend listening on %s", addr)
-	if err := http.ListenAndServe(addr, mux); err != nil {
+	if err := http.ListenAndServe(addr, withFrontendCORS(mux)); err != nil {
 		log.Fatal(err)
 	}
 }
@@ -98,4 +100,29 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	json.NewEncoder(w).Encode(v)
+}
+
+func withFrontendCORS(next http.Handler) http.Handler {
+	origin := os.Getenv("FRONTEND_ORIGIN")
+	if origin == "" {
+		origin = "http://localhost:5173"
+	}
+
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		reqOrigin := r.Header.Get("Origin")
+		if reqOrigin == origin {
+			w.Header().Set("Access-Control-Allow-Origin", origin)
+			w.Header().Set("Vary", "Origin")
+			w.Header().Set("Access-Control-Allow-Credentials", "true")
+			w.Header().Set("Access-Control-Allow-Methods", "GET,POST,OPTIONS")
+			w.Header().Set("Access-Control-Allow-Headers", "Content-Type, X-User-Id")
+		}
+
+		if r.Method == http.MethodOptions {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+
+		next.ServeHTTP(w, r)
+	})
 }
