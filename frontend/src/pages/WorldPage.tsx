@@ -21,7 +21,7 @@ import {
   type WorldMapState,
 } from '../lib/worldSocketApi'
 import type { OwnedTermInventoryEntry } from '../types/inventory'
-import type { TerrainTile, WorldConfig, WorldPlayer } from '../types/world'
+import type { TerrainTile, WorldConfig, WorldEncounter, WorldPlayer } from '../types/world'
 import '../styles/world.css'
 
 const FALLBACK_WORLD: WorldConfig = {
@@ -218,6 +218,7 @@ export function WorldPage() {
   const [worldTick, setWorldTick] = useState<number>(0)
   const [worldMap, setWorldMap] = useState<WorldMapState | null>(null)
   const [snapshotPlayers, setSnapshotPlayers] = useState<SnapshotPlayer[]>([])
+  const [encounters, setEncounters] = useState<WorldEncounter[]>([])
   const [selfPlayerId, setSelfPlayerId] = useState<string | null>(null)
   const [selectedPlayerId, setSelectedPlayerId] = useState<string | null>(null)
   const [isCreatingBattle, setIsCreatingBattle] = useState(false)
@@ -329,6 +330,7 @@ export function WorldPage() {
     setWorldTick(0)
     setWorldMap(null)
     setSnapshotPlayers([])
+    setEncounters([])
     setSelfPlayerId(null)
     setSelectedPlayerId(null)
     setBattleError(null)
@@ -351,10 +353,12 @@ export function WorldPage() {
           setPresence('connected')
           setWorldId(event.worldId)
           if (event.map) setWorldMap(event.map)
+          if (event.pokemons) setEncounters(event.pokemons)
           return
         case 'player_added':
           setSelfPlayerId(event.playerId)
           if (event.map) setWorldMap(event.map)
+          if (event.pokemons) setEncounters(event.pokemons)
 
           const player = event.player
           if (player != null) {
@@ -368,6 +372,7 @@ export function WorldPage() {
           setWorldTick(event.tick)
           if (event.map) setWorldMap(event.map)
           if (event.snapshot) setSnapshotPlayers(event.snapshot.players)
+          if (event.pokemons) setEncounters(event.pokemons)
           return
       }
     })
@@ -430,7 +435,7 @@ export function WorldPage() {
                 | World: <code>{worldId}</code>
               </>
             ) : null}{' '}
-            | Tick: {worldTick}
+            | Tick: {worldTick} | Encounters: {encounters.length}
           </p>
           <p>
             Current player: <code>{(selfPlayer?.id ?? requestedPlayerId) || '(auto-assigned by server)'}</code>
@@ -466,6 +471,7 @@ export function WorldPage() {
             world={world}
             terrain={terrain}
             players={players}
+            encounters={encounters}
             selectedPlayerId={selectedPlayerId}
             onPlayerClick={(player) => setSelectedPlayerId(player && !player.isSelf ? player.id : null)}
           />

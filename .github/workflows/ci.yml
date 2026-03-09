@@ -16,3 +16,18 @@ jobs:
       - run: go mod download
       - name: Run backend/map package tests
         run: go test ./backend/map/... -count=1
+
+  world_server_blackbox_ws_tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: world-server/go.mod
+          cache: true
+      - name: Download world-server module dependencies
+        working-directory: world-server
+        run: go mod download
+      - name: Run world-server blackbox websocket test
+        working-directory: world-server
+        run: go test -run TestWorldServerBlackBox_ThreeClientsFixedSpawn_MoveDown_SameSnapshot -count=1 -timeout 90s -v

@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState, type MouseEvent } from 'react'
 import { clientToWorldPoint, findNearestSelectablePlayer } from '../../lib/worldLogic'
-import type { TerrainTile, WorldConfig, WorldPlayer } from '../../types/world'
+import type { TerrainTile, WorldConfig, WorldEncounter, WorldPlayer } from '../../types/world'
 
 type WorldCanvasProps = {
   world: WorldConfig
   terrain: TerrainTile[]
   players: WorldPlayer[]
+  encounters: WorldEncounter[]
   selectedPlayerId: string | null
   onPlayerClick: (player: WorldPlayer | null) => void
 }
@@ -20,6 +21,7 @@ export function WorldCanvas({
   world,
   terrain,
   players,
+  encounters,
   selectedPlayerId,
   onPlayerClick,
 }: WorldCanvasProps) {
@@ -30,6 +32,16 @@ export function WorldCanvas({
   const smoothedPositionsRef = useRef<Map<string, { x: number; y: number }>>(new Map())
   const lastFrameTimeRef = useRef<number | null>(null)
   const [hoveredPlayerId, setHoveredPlayerId] = useState<string | null>(null)
+  const hoveredPlayerIdRef = useRef<string | null>(null)
+  const selectedPlayerIdRef = useRef<string | null>(null)
+
+  useEffect(() => {
+    hoveredPlayerIdRef.current = hoveredPlayerId
+  }, [hoveredPlayerId])
+
+  useEffect(() => {
+    selectedPlayerIdRef.current = selectedPlayerId
+  }, [selectedPlayerId])
 
   const toWorldCoordinates = (clientX: number, clientY: number): { x: number; y: number } | null => {
     const canvas = canvasRef.current
@@ -277,6 +289,43 @@ export function WorldCanvas({
         ctx.stroke()
       }
 
+      // encounters
+      for (const encounter of encounters) {
+        const centerX = (encounter.tile.x + 0.5) * world.tileSize - cameraX
+        const centerY = (encounter.tile.y + 0.5) * world.tileSize - cameraY
+        if (centerX < -world.tileSize || centerY < -world.tileSize) continue
+        if (centerX > viewportWidthPx + world.tileSize || centerY > viewportHeightPx + world.tileSize) continue
+
+        const markerSize = Math.max(8, Math.floor(world.tileSize * 0.55))
+        const markerX = Math.round(centerX - markerSize / 2)
+        const markerY = Math.round(centerY - markerSize / 2)
+        const markerColor = encounterColorFromSpecies(encounter.species)
+
+        ctx.fillStyle = 'rgba(11, 24, 14, 0.55)'
+        ctx.fillRect(markerX + 1, markerY + markerSize - 1, markerSize - 2, 3)
+
+        ctx.fillStyle = markerColor
+        ctx.fillRect(markerX + 1, markerY + 2, markerSize - 2, markerSize - 4)
+        ctx.fillStyle = 'rgba(255,255,255,0.28)'
+        ctx.fillRect(markerX + 2, markerY + 3, markerSize - 4, 2)
+        ctx.strokeStyle = '#132218'
+        ctx.lineWidth = 1.5
+        ctx.strokeRect(markerX + 0.5, markerY + 1.5, markerSize - 1, markerSize - 3)
+
+        const speciesLabel = encounter.species.slice(0, 3).toUpperCase()
+        ctx.font = '10px "Press Start 2P", "VT323", "Lucida Console", monospace'
+        const labelWidth = ctx.measureText(speciesLabel).width
+        const labelX = centerX - labelWidth / 2
+        const labelY = markerY - 4
+        ctx.fillStyle = 'rgba(10, 18, 33, 0.82)'
+        ctx.fillRect(labelX - 3, labelY - 9, labelWidth + 6, 10)
+        ctx.fillStyle = '#f8fafc'
+        ctx.fillText(speciesLabel, labelX, labelY - 1)
+      }
+
+      const hoveredId = hoveredPlayerIdRef.current
+      const selectedId = selectedPlayerIdRef.current
+
       // players (use smoothed draw position)
       for (const player of players) {
         const drawPosition = byID.get(player.id) ?? player.renderPosition ?? player.position
@@ -350,13 +399,13 @@ export function WorldCanvas({
           ctx.strokeRect(spriteX - 5, spriteY - 5, spriteSize + 10, bodyHeight + 10)
         }
 
-        if (hoveredPlayerId === player.id) {
+        if (hoveredId === player.id) {
           ctx.strokeStyle = '#ffffff'
           ctx.lineWidth = 1.5
           ctx.strokeRect(spriteX - 5, spriteY - 5, spriteSize + 10, bodyHeight + 10)
         }
 
-        if (selectedPlayerId === player.id) {
+        if (selectedId === player.id) {
           ctx.strokeStyle = '#f59e0b'
           ctx.lineWidth = 2.5
           ctx.strokeRect(spriteX - 6, spriteY - 6, spriteSize + 12, bodyHeight + 12)
@@ -392,7 +441,7 @@ export function WorldCanvas({
       window.cancelAnimationFrame(animationFrameRef.current)
       lastFrameTimeRef.current = null
     }
-  }, [hoveredPlayerId, players, selectedPlayerId, terrain, viewportSize, world])
+  }, [encounters, players, terrain, viewportSize, world])
 
   const findNearestPlayer = (clientX: number, clientY: number): WorldPlayer | null => {
     const worldPoint = toWorldCoordinates(clientX, clientY)
@@ -433,3 +482,11 @@ export function WorldCanvas({
   )
 }
 
+function encounterColorFromSpecies(species: string): string {
+  let hash = 0
+  for (let i = 0; i < species.length; i += 1) {
+    hash = (hash * 31 + species.charCodeAt(i)) >>> 0
+  }
+  const hue = hash % 360
+  return `hsl(${hue}, 64%, 58%)`
+}

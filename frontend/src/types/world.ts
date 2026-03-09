@@ -27,3 +27,9 @@ export type WorldPlayer = {
   renderPosition?: GridPosition
   isSelf?: boolean
 }
+
+export type WorldEncounter = {
+  id: string
+  species: string
+  tile: GridPosition
+}
