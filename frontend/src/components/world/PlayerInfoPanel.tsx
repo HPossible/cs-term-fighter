@@ -1,12 +1,15 @@
 import { useEffect, useRef } from 'react'
-import type { GridPosition, TerrainTile, WorldConfig, WorldPlayer } from '../../types/world'
+import type { GridPosition, TerrainTile, WorldConfig, WorldEncounter, WorldPlayer } from '../../types/world'
 
 type PlayerInfoPanelProps = {
   selfPlayer: WorldPlayer
   inspectedPlayer: WorldPlayer | null
   proximityTarget: WorldPlayer | null
+  nearbyEncounter: WorldEncounter | null
   isCreatingBattle: boolean
+  isCreatingWildBattle: boolean
   onInviteToBattle: () => void
+  onStartWildBattle: () => void
   world: WorldConfig
   terrain: TerrainTile[]
 }
@@ -75,8 +78,11 @@ export function PlayerInfoPanel({
   selfPlayer,
   inspectedPlayer,
   proximityTarget,
+  nearbyEncounter,
   isCreatingBattle,
+  isCreatingWildBattle,
   onInviteToBattle,
+  onStartWildBattle,
   world,
   terrain,
 }: PlayerInfoPanelProps) {
@@ -120,6 +126,25 @@ export function PlayerInfoPanel({
         </>
       ) : (
         <p className="player-panel-muted">No nearby opponent in battle range.</p>
+      )}
+
+      <h2 className="player-section-title">Wild Encounter</h2>
+      {nearbyEncounter ? (
+        <>
+          <p>
+            Nearby wild term: <strong>{nearbyEncounter.species}</strong>
+          </p>
+          <button
+            className="player-battle-button"
+            type="button"
+            disabled={isCreatingWildBattle}
+            onClick={onStartWildBattle}
+          >
+            {isCreatingWildBattle ? 'Starting wild battle...' : 'Start Wild Battle'}
+          </button>
+        </>
+      ) : (
+        <p className="player-panel-muted">No nearby wild encounter in battle range.</p>
       )}
 
       <h2 className="player-section-title">Inspected Player</h2>

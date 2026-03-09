@@ -1,4 +1,5 @@
 export type BattleStatus = 'ONGOING' | 'COMPLETED'
+export type BattleActionMode = 'COMMAND' | 'FIGHT' | 'SWITCH'
 
 export type BattleMove = {
   moveId: string
@@ -11,7 +12,12 @@ export type BattleMove = {
 export type BattleTermState = {
   ownedTermId: string
   name: string
+  nickname?: string
+  termKey?: string
+  rarity?: string
+  imageUrl?: string
   level: number
+  xp: number
   hp: number
   maxHp: number
   power: number
@@ -54,4 +60,5 @@ export type BattleState = {
 export type CreateBattleResponse = {
   battleId: string
   status: BattleStatus
+  entryType: 'PVP' | 'WILD'
 }

@@ -1,4 +1,5 @@
 import type { BattleSideState, BattleTermState } from '../../types/battle'
+import { fallbackTermImageUrl, resolveTermImageUrl } from '../../lib/termImage'
 
 type ActiveTermPanelProps = {
   label: string
@@ -14,6 +15,8 @@ function hpPercent(term: BattleTermState): number {
   return Math.max(0, Math.min(100, Math.round((term.hp / term.maxHp) * 100)))
 }
 
+const PLACEHOLDER_IMAGE = fallbackTermImageUrl()
+
 export function ActiveTermPanel({ label, side, activeTerm, emptyMessage }: ActiveTermPanelProps) {
   return (
     <article className="battle-side-card">
@@ -28,7 +31,28 @@ export function ActiveTermPanel({ label, side, activeTerm, emptyMessage }: Activ
           </p>
           {activeTerm ? (
             <div className="battle-active-term">
-              <h3>{activeTerm.name}</h3>
+              <div className="battle-term-head">
+                <img
+                  className="battle-term-image"
+                  src={resolveTermImageUrl(activeTerm.imageUrl, activeTerm.termKey, activeTerm.name)}
+                  alt={activeTerm.name}
+                  onError={(event) => {
+                    const image = event.currentTarget
+                    if (image.dataset.fallbackApplied === '1') return
+                    image.dataset.fallbackApplied = '1'
+                    image.src = PLACEHOLDER_IMAGE
+                  }}
+                />
+                <div>
+                  <h3>{activeTerm.nickname || activeTerm.name}</h3>
+                  <p className="battle-muted">
+                    Lv {activeTerm.level}
+                    {activeTerm.rarity ? ` | ${activeTerm.rarity}` : ''}
+                    {activeTerm.termKey ? ` | ${activeTerm.termKey}` : ''}
+                  </p>
+                  <p className="battle-muted">XP: {activeTerm.xp}</p>
+                </div>
+              </div>
               <p>
                 HP: {activeTerm.hp}/{activeTerm.maxHp}
               </p>

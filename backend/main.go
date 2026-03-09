@@ -2,9 +2,9 @@ package main
 
 import (
 	"context"
-	"fmt"
 	"cs-term-fighter/backend/auth"
 	"encoding/json"
+	"fmt"
 	"log"
 	"net/http"
 	"time"
@@ -52,6 +52,7 @@ func main() {
 	}
 
 	battleRedisRepo := redisstore.NewBattleRepo(redisClient, battleStateTTL)
+	sessionRepo := redisstore.NewSessionRepo(redisClient)
 	presenceRepo := redisstore.NewPresenceRepo(redisClient, battlePresenceTTL)
 	userRepo := pgstore.NewUserRepo(db)
 	termRepo := pgstore.NewTermRepo(db)
@@ -69,14 +70,24 @@ func main() {
 	})
 
 	battleHandlers := handlers.NewBattleHandlers(battleService, cfg.BattleDevMode)
+	authHandlers := handlers.NewAuthHandlers(sessionRepo)
 	wsHandler := realtime.NewBattleWSHandler(battleService, hub)
+	googleAuthHandlers := auth.NewHandlers(userRepo, sessionRepo, time.Duration(cfg.SessionTTLHours)*time.Hour)
 
-	appRouter := apihttp.NewRouter(battleHandlers, wsHandler, db, redisClient)
+	appRouter := apihttp.NewRouter(
+		battleHandlers,
+		authHandlers,
+		wsHandler,
+		db,
+		redisClient,
+		sessionRepo,
+		cfg.FrontendOrigin,
+	)
 
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /", handleRoot)
-	mux.HandleFunc("GET /auth/google", auth.HandleGoogleLogin)
-	mux.HandleFunc("GET /auth/google/callback", auth.HandleGoogleCallback)
+	mux.HandleFunc("GET /{$}", handleRoot)
+	mux.HandleFunc("GET /auth/google", googleAuthHandlers.HandleGoogleLogin)
+	mux.HandleFunc("GET /auth/google/callback", googleAuthHandlers.HandleGoogleCallback)
 	mux.Handle("/", appRouter)
 
 	addr := fmt.Sprintf(":%d", cfg.Port)

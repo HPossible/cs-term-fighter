@@ -3,8 +3,10 @@ package pgstore
 import (
 	"context"
 	"net/http"
+	"strings"
 
 	"cs-term-fighter/backend/internal/battle"
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -17,13 +19,26 @@ func NewTermRepo(db *pgxpool.Pool) *TermRepo {
 }
 
 func (r *TermRepo) LoadBattleSide(ctx context.Context, userID string, limit int) (battle.BattleSideState, error) {
+	userID = strings.TrimSpace(userID)
+	if userID == "" {
+		return battle.BattleSideState{}, battle.NewError(http.StatusBadRequest, "user id is required")
+	}
+	if _, err := uuid.Parse(userID); err != nil {
+		return battle.BattleSideState{}, battle.NewError(http.StatusBadRequest, "invalid user id")
+	}
+
 	rows, err := r.db.Query(ctx, `
 		SELECT
 			u.username,
 			u.elo,
 			ot.id::text AS owned_id,
 			td.name,
+			COALESCE(ot.nickname, ''),
+			COALESCE(td.term_key, ''),
+			COALESCE(td.rarity, ''),
+			COALESCE(to_jsonb(td)->>'image_url', ''),
 			ot.level,
+			ot.xp,
 			GREATEST(ot.current_hp, 0) AS hp,
 			GREATEST(ot.max_hp, 1) AS max_hp,
 			GREATEST(ot.power, 1) AS power,
@@ -51,13 +66,33 @@ func (r *TermRepo) LoadBattleSide(ctx context.Context, userID string, limit int)
 		var elo int
 		var ownedID string
 		var name string
+		var nickname string
+		var termKey string
+		var rarity string
+		var imageURL string
 		var level int
+		var xp int
 		var hp int
 		var maxHP int
 		var power int
 		var movesRaw []byte
 
-		if err := rows.Scan(&username, &elo, &ownedID, &name, &level, &hp, &maxHP, &power, &movesRaw); err != nil {
+		if err := rows.Scan(
+			&username,
+			&elo,
+			&ownedID,
+			&name,
+			&nickname,
+			&termKey,
+			&rarity,
+			&imageURL,
+			&level,
+			&xp,
+			&hp,
+			&maxHP,
+			&power,
+			&movesRaw,
+		); err != nil {
 			return battle.BattleSideState{}, err
 		}
 
@@ -67,7 +102,12 @@ func (r *TermRepo) LoadBattleSide(ctx context.Context, userID string, limit int)
 		side.Terms = append(side.Terms, battle.BattleTermState{
 			OwnedTermID: ownedID,
 			Name:        name,
+			Nickname:    nickname,
+			TermKey:     termKey,
+			Rarity:      rarity,
+			ImageURL:    imageURL,
 			Level:       level,
+			XP:          xp,
 			HP:          hp,
 			MaxHP:       maxHP,
 			Power:       power,
@@ -88,4 +128,45 @@ func (r *TermRepo) LoadBattleSide(ctx context.Context, userID string, limit int)
 	}
 	side.ActiveTermIndex = firstAlive
 	return side, nil
+}
+
+func (r *TermRepo) ListBattleReadyUsers(ctx context.Context, minTerms int, limit int) ([]battle.BattleReadyUser, error) {
+	if minTerms <= 0 {
+		minTerms = 1
+	}
+	if limit <= 0 {
+		limit = 32
+	}
+
+	rows, err := r.db.Query(ctx, `
+		SELECT
+			u.id::text,
+			u.username,
+			u.elo,
+			COALESCE(u.avatar_url, ''),
+			COUNT(ot.id) AS term_count
+		FROM users u
+		LEFT JOIN owned_terms ot ON ot.user_id = u.id
+		GROUP BY u.id, u.username, u.elo, u.avatar_url
+		HAVING COUNT(ot.id) >= $1
+		ORDER BY u.created_at ASC
+		LIMIT $2
+	`, minTerms, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	users := make([]battle.BattleReadyUser, 0, limit)
+	for rows.Next() {
+		var user battle.BattleReadyUser
+		if err := rows.Scan(&user.UserID, &user.Username, &user.Elo, &user.AvatarURL, &user.TermCount); err != nil {
+			return nil, err
+		}
+		users = append(users, user)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return users, nil
 }

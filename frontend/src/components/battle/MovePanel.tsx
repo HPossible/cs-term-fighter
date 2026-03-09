@@ -16,7 +16,10 @@ export function MovePanel({ moves, disabled, onSelectMove }: MovePanelProps) {
           disabled={disabled || move.remaining <= 0}
           onClick={() => onSelectMove(move.moveId)}
         >
-          {move.name} (PP {move.remaining})
+          <strong>{move.name}</strong>
+          <span>PP {move.remaining}</span>
+          <span>Power {move.power}</span>
+          <span>Acc {move.accuracy}%</span>
         </button>
       ))}
     </div>

@@ -15,6 +15,14 @@ type fakeService struct{}
 func (fakeService) CreateBattle(_ context.Context, _, _ string) (*battle.BattleState, error) {
 	return &battle.BattleState{BattleID: "b1", Status: battle.BattleStatusOngoing}, nil
 }
+func (fakeService) CreateWildBattle(_ context.Context, _ string, _ battle.WildEncounter) (*battle.BattleState, error) {
+	return &battle.BattleState{BattleID: "bw1", Status: battle.BattleStatusOngoing}, nil
+}
+func (fakeService) ListDevBattleUsers(_ context.Context, _ int) ([]battle.BattleReadyUser, error) {
+	return []battle.BattleReadyUser{
+		{UserID: "u1", Username: "player1", Elo: 1200, TermCount: 3},
+	}, nil
+}
 func (fakeService) GetBattle(_ context.Context, _ string) (*battle.BattleState, error) {
 	return &battle.BattleState{}, nil
 }
@@ -50,5 +58,57 @@ func TestHandleSubmitActionInvalidType(t *testing.T) {
 
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("expected 400, got %d", rec.Code)
+	}
+}
+
+func TestHandleCreateDevWildBattle(t *testing.T) {
+	h := NewBattleHandlers(fakeService{}, true)
+	req := httptest.NewRequest(http.MethodPost, "/api/dev/wild-battles", strings.NewReader(`{"encounterId":"enc-1","species":"python"}`))
+	rec := httptest.NewRecorder()
+
+	h.HandleCreateDevWildBattle(rec, req)
+
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401, got %d", rec.Code)
+	}
+}
+
+func TestHandleListDevBattleUsersDisabled(t *testing.T) {
+	h := NewBattleHandlers(fakeService{}, false)
+	req := httptest.NewRequest(http.MethodGet, "/api/dev/battle-users", nil)
+	rec := httptest.NewRecorder()
+
+	h.HandleListDevBattleUsers(rec, req)
+
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("expected 403, got %d", rec.Code)
+	}
+}
+
+func TestHandleListDevBattleUsers(t *testing.T) {
+	h := NewBattleHandlers(fakeService{}, true)
+	req := httptest.NewRequest(http.MethodGet, "/api/dev/battle-users?limit=5", nil)
+	rec := httptest.NewRecorder()
+
+	h.HandleListDevBattleUsers(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d", rec.Code)
+	}
+	if !strings.Contains(rec.Body.String(), `"users"`) {
+		t.Fatalf("expected users payload, got %s", rec.Body.String())
+	}
+}
+
+func TestHandleSubmitActionRequiresAuth(t *testing.T) {
+	h := NewBattleHandlers(fakeService{}, true)
+	req := httptest.NewRequest(http.MethodPost, "/api/battles/x/actions", strings.NewReader(`{"actionType":"MOVE","moveId":"m"}`))
+	req.SetPathValue("battleId", "x")
+	rec := httptest.NewRecorder()
+
+	h.HandleSubmitAction(rec, req)
+
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401, got %d", rec.Code)
 	}
 }

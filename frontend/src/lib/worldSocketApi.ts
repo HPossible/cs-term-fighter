@@ -1,4 +1,4 @@
-import type { GridPosition, WorldEncounter } from '../types/world'
+import type { GridPosition, WorldEncounter } from '../types/world.js'
 
 export type MovementInput = {
   up: boolean
@@ -59,6 +59,39 @@ export type WorldSocketEvent =
       snapshot?: WorldSnapshot
       map?: WorldMapState
       pokemons?: WorldEncounter[]
+    }
+  | {
+      type: 'battle_invite_received'
+      inviteId: string
+      fromPlayerId: string
+      expiresAt?: string
+    }
+  | {
+      type: 'battle_invite_pending'
+      inviteId: string
+      toPlayerId: string
+      expiresAt?: string
+    }
+  | {
+      type: 'battle_invite_rejected'
+      inviteId: string
+      byPlayerId: string
+    }
+  | {
+      type: 'battle_invite_expired'
+      inviteId: string
+    }
+  | {
+      type: 'battle_invite_accepted'
+      inviteId: string
+      battleId: string
+      playerAId: string
+      playerBId: string
+    }
+  | {
+      type: 'battle_invite_failed'
+      inviteId: string
+      reason: string
     }
 
 type RawTilePos = { X: number; Y: number }
@@ -194,6 +227,18 @@ export class WorldSocketApi {
     this.send({ type: 'input', input })
   }
 
+  requestBattleInvite(targetPlayerId: string): void {
+    const trimmed = targetPlayerId.trim()
+    if (!trimmed) return
+    this.send({ type: 'battle_invite_request', targetPlayerId: trimmed })
+  }
+
+  respondToBattleInvite(inviteId: string, accept: boolean): void {
+    const trimmed = inviteId.trim()
+    if (!trimmed) return
+    this.send({ type: 'battle_invite_response', inviteId: trimmed, accept })
+  }
+
   disconnect(): void {
     this.send({ type: 'disconnect' })
     if (this.socket) {
@@ -322,7 +367,63 @@ function decodeServerMessage(value: unknown): WorldSocketEvent | null {
     }
   }
 
+  if (type === 'battle_invite_received') {
+    return {
+      type: 'battle_invite_received',
+      inviteId: asString(value.inviteId) ?? '',
+      fromPlayerId: asString(value.fromPlayerId) ?? '',
+      expiresAt: asString(value.expiresAt),
+    }
+  }
+
+  if (type === 'battle_invite_pending') {
+    return {
+      type: 'battle_invite_pending',
+      inviteId: asString(value.inviteId) ?? '',
+      toPlayerId: asString(value.toPlayerId) ?? '',
+      expiresAt: asString(value.expiresAt),
+    }
+  }
+
+  if (type === 'battle_invite_rejected') {
+    return {
+      type: 'battle_invite_rejected',
+      inviteId: asString(value.inviteId) ?? '',
+      byPlayerId: asString(value.byPlayerId) ?? '',
+    }
+  }
+
+  if (type === 'battle_invite_expired') {
+    return {
+      type: 'battle_invite_expired',
+      inviteId: asString(value.inviteId) ?? '',
+    }
+  }
+
+  if (type === 'battle_invite_accepted') {
+    return {
+      type: 'battle_invite_accepted',
+      inviteId: asString(value.inviteId) ?? '',
+      battleId: asString(value.battleId) ?? '',
+      playerAId: asString(value.playerAId) ?? '',
+      playerBId: asString(value.playerBId) ?? '',
+    }
+  }
+
+  if (type === 'battle_invite_failed') {
+    const reason = asString(value.reason)
+    return {
+      type: 'battle_invite_failed',
+      inviteId: asString(value.inviteId) ?? '',
+      reason: reason && reason.length > 0 ? reason : asString(value.error) ?? 'battle invite failed',
+    }
+  }
+
   return null
+}
+
+export function decodeWorldSocketEventForTest(value: unknown): WorldSocketEvent | null {
+  return decodeServerMessage(value)
 }
 
 function mapFromRaw(value: unknown): WorldMapState | undefined {
