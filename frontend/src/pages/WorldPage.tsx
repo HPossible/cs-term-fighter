@@ -3,20 +3,13 @@ import { useLocation, useNavigate } from 'react-router-dom'
 import { InventoryPanel } from '../components/world/InventoryDrawer'
 import { PlayerInfoPanel } from '../components/world/PlayerInfoPanel'
 import { WorldCanvas } from '../components/world/WorldCanvas'
-import cppIcon from '../assets/terms/c++.png'
 import backgroundMusic from '../assets/backgroundmusic.mp3'
-import chatgptIcon from '../assets/terms/chatgpt.png'
-import dockerIcon from '../assets/terms/docker.png'
-import gitIcon from '../assets/terms/git.png'
-import javaIcon from '../assets/terms/java.png'
-import pythonIcon from '../assets/terms/python.png'
-import reactIcon from '../assets/terms/react.png'
-import recursionIcon from '../assets/terms/recursion.png'
 import { useAudioSettings } from '../lib/audioSettingsHooks'
 import { useAuth } from '../lib/authHooks'
-import { createDevWildBattle, getDevBattleUsers, type DevBattleUser } from '../lib/battleApi'
+import { createDevWildBattle, getDevBattleUsers,  getInventory, type DevBattleUser } from '../lib/battleApi'
 import { readTransitionToken, usePageTransition } from '../lib/pageTransitionHooks'
 import { generateTerrain } from '../lib/worldLogic'
+import { resolveTermImageUrl } from '../lib/termImage'
 import {
   WorldSocketApi,
   defaultWorldSocketURL,
@@ -74,130 +67,7 @@ const DEFAULT_AVATAR = '/avatars/placeholder.png'
 type PresenceState = 'connecting' | 'connected' | 'closed'
 const UUID_LIKE_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
-const MOCK_OWNED_TERMS: OwnedTermInventoryEntry[] = [
-  {
-    id: 'owned-1',
-    userId: 'you',
-    termDefinitionId: 'def-python',
-    termKey: 'python',
-    name: 'Python',
-    rarity: 'COMMON',
-    nickname: 'Pyra',
-    level: 12,
-    xp: 430,
-    currentHp: 38,
-    maxHp: 45,
-    power: 31,
-    moves: ['Indent Strike', 'Snake Coil', 'Lambda Pulse'],
-    iconPath: pythonIcon,
-  },
-  {
-    id: 'owned-2',
-    userId: 'you',
-    termDefinitionId: 'def-git',
-    termKey: 'git',
-    name: 'Git',
-    rarity: 'RARE',
-    level: 18,
-    xp: 980,
-    currentHp: 54,
-    maxHp: 60,
-    power: 47,
-    moves: ['Branch Slash', 'Rebase Wave', 'Cherry-Pick'],
-    iconPath: gitIcon,
-  },
-  {
-    id: 'owned-3',
-    userId: 'you',
-    termDefinitionId: 'def-docker',
-    termKey: 'docker',
-    name: 'Docker',
-    rarity: 'RARE',
-    level: 22,
-    xp: 1470,
-    currentHp: 69,
-    maxHp: 79,
-    power: 52,
-    moves: ['Container Crush', 'Image Pull', 'Compose Guard'],
-    iconPath: dockerIcon,
-  },
-  {
-    id: 'owned-4',
-    userId: 'you',
-    termDefinitionId: 'def-chatgpt',
-    termKey: 'chatgpt',
-    name: 'ChatGPT',
-    rarity: 'LEGENDARY',
-    level: 27,
-    xp: 2400,
-    currentHp: 84,
-    maxHp: 92,
-    power: 67,
-    moves: ['Prompt Burst', 'Context Guard', 'Token Nova'],
-    iconPath: chatgptIcon,
-  },
-  {
-    id: 'owned-5',
-    userId: 'you',
-    termDefinitionId: 'def-cpp',
-    termKey: 'c++',
-    name: 'C++',
-    rarity: 'COMMON',
-    level: 15,
-    xp: 612,
-    currentHp: 42,
-    maxHp: 52,
-    power: 36,
-    moves: ['Pointer Pierce', 'Template Burst', 'Memory Wall'],
-    iconPath: cppIcon,
-  },
-  {
-    id: 'owned-6',
-    userId: 'you',
-    termDefinitionId: 'def-java',
-    termKey: 'java',
-    name: 'Java',
-    rarity: 'COMMON',
-    level: 14,
-    xp: 560,
-    currentHp: 39,
-    maxHp: 50,
-    power: 34,
-    moves: ['JVM Beam', 'Bytecode Break', 'Spring Shield'],
-    iconPath: javaIcon,
-  },
-  {
-    id: 'owned-7',
-    userId: 'you',
-    termDefinitionId: 'def-react',
-    termKey: 'react',
-    name: 'React',
-    rarity: 'RARE',
-    level: 19,
-    xp: 1210,
-    currentHp: 51,
-    maxHp: 63,
-    power: 45,
-    moves: ['Hook Spin', 'State Surge', 'Virtual Shot'],
-    iconPath: reactIcon,
-  },
-  {
-    id: 'owned-8',
-    userId: 'you',
-    termDefinitionId: 'def-recursion',
-    termKey: 'recursion',
-    name: 'Recursion',
-    rarity: 'LEGENDARY',
-    nickname: 'Loopback',
-    level: 29,
-    xp: 2780,
-    currentHp: 90,
-    maxHp: 96,
-    power: 71,
-    moves: ['Base Case', 'Call Stack', 'Infinite Echo'],
-    iconPath: recursionIcon,
-  },
-]
+
 
 export function WorldPage() {
   const location = useLocation()
@@ -230,6 +100,7 @@ export function WorldPage() {
   const [battleError, setBattleError] = useState<string | null>(null)
   const [devBattleUsers, setDevBattleUsers] = useState<DevBattleUser[]>([])
   const [devBattleUsersError, setDevBattleUsersError] = useState<string | null>(null)
+  const [ownedTerms, setOwnedTerms] = useState<OwnedTermInventoryEntry[]>([])
   const acceptedBattleTransitionRef = useRef<string | null>(null)
   const worldApiRef = useRef<WorldSocketApi | null>(null)
   const selfPlayerIdRef = useRef<string | null>(null)
@@ -392,6 +263,32 @@ export function WorldPage() {
         setDevBattleUsers([])
         setDevBattleUsersError(error instanceof Error ? error.message : 'Failed to load battle users')
       })
+    return () => {
+      cancelled = true
+    }
+  }, [])
+
+  useEffect(() => {
+    let cancelled = false
+
+    getInventory()
+      .then((terms) => {
+        if (!cancelled) {
+          setOwnedTerms(
+            terms.map((term) => ({
+              ...term,
+              iconPath: resolveTermImageUrl(term.iconPath, term.termKey, term.name),
+            })),
+          )
+        }
+      })
+      .catch((error) => {
+        console.error('Failed to load inventory', error)
+        if (!cancelled) {
+          setOwnedTerms([])
+        }
+      })
+
     return () => {
       cancelled = true
     }
@@ -751,7 +648,7 @@ export function WorldPage() {
           )}
         </div>
         <div className="world-sidebar-bottom">
-          <InventoryPanel terms={MOCK_OWNED_TERMS} />
+          <InventoryPanel terms={ownedTerms} />
         </div>
       </aside>
 

@@ -311,10 +311,6 @@ func (r *UserRepo) EnsureStarterRoster(ctx context.Context, userID string, roste
 	if userID == "" {
 		return fmt.Errorf("user id is required")
 	}
-	if rosterSize <= 0 {
-		rosterSize = 3
-	}
-
 	_, err := r.db.Exec(ctx, `
 		INSERT INTO owned_terms (
 			user_id,
@@ -328,15 +324,50 @@ func (r *UserRepo) EnsureStarterRoster(ctx context.Context, userID string, roste
 		SELECT
 			$1::uuid,
 			td.id,
-			8,
+			4,
 			0,
 			GREATEST(COALESCE((td.base_stats->>'hp')::int, 100), 1),
 			GREATEST(COALESCE((td.base_stats->>'hp')::int, 100), 1),
 			GREATEST(COALESCE((td.base_stats->>'power')::int, 40), 1)
 		FROM term_definitions td
-		ORDER BY td.created_at ASC
-		LIMIT $2
+		ORDER BY random()
+		LIMIT 1
 		ON CONFLICT (user_id, term_definition_id) DO NOTHING
-	`, userID, rosterSize)
+	`, userID)
 	return err
+}
+
+func (r *UserRepo) GrantOwnedTermByKey(ctx context.Context, userID string, termKey string) error {
+        userID = strings.TrimSpace(userID)
+        termKey = strings.TrimSpace(strings.ToLower(termKey))
+        if userID == "" {
+                return fmt.Errorf("user id is required")
+        }
+        if termKey == "" {
+                return fmt.Errorf("term key is required")
+        }
+
+        _, err := r.db.Exec(ctx, `
+                INSERT INTO owned_terms (
+                        user_id,
+                        term_definition_id,
+                        level,
+                        xp,
+                        current_hp,
+                        max_hp,
+                        power
+                )
+                SELECT
+                        $1::uuid,
+                        td.id,
+                        4,
+                        0,
+                        GREATEST(COALESCE((td.base_stats->>'hp')::int, 100), 1),
+                        GREATEST(COALESCE((td.base_stats->>'hp')::int, 100), 1),
+                        GREATEST(COALESCE((td.base_stats->>'power')::int, 40), 1)
+                FROM term_definitions td
+                WHERE td.term_key = $2
+                ON CONFLICT (user_id, term_definition_id) DO NOTHING
+        `, userID, termKey)
+        return err
 }

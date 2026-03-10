@@ -67,13 +67,14 @@ func main() {
 		BattleStore:   battleRedisRepo,
 		PresenceStore: presenceRepo,
 		RosterStore:   termRepo,
+		OwnedTermGrantStore: userRepo,
 		CompleteStore: battleHistoryRepo,
 		Broadcaster:   hub,
-		RosterSize:    3,
+		RosterSize:    1,
 		EloKFactor:    cfg.EloKFactor,
 	})
 
-	battleHandlers := handlers.NewBattleHandlers(battleService, cfg.BattleDevMode)
+	battleHandlers := handlers.NewBattleHandlers(battleService, termRepo, cfg.BattleDevMode)
 	authHandlers := handlers.NewAuthHandlers(sessionRepo)
 	wsHandler := realtime.NewBattleWSHandler(battleService, hub)
 	googleAuthHandlers := auth.NewHandlers(userRepo, sessionRepo, time.Duration(cfg.SessionTTLHours)*time.Hour)
