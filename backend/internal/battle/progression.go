@@ -2,7 +2,7 @@ package battle
 
 import (
 	"fmt"
-	"hash/fnv"
+	"math"
 	"strings"
 )
 
@@ -87,28 +87,113 @@ type TermStatBlock struct {
 	Power int
 }
 
-func GenerateTermStats(termSeed string, level int) TermStatBlock {
+// ScaleProgressionValue applies floor(base * 1.2^(level-1)).
+func ScaleProgressionValue(base int, level int) int {
+	if base <= 0 {
+		return 0
+	}
 	level = ClampLevel(level)
-	seed := strings.TrimSpace(termSeed)
-	if seed == "" {
-		seed = "term"
+	factor := math.Pow(1.2, float64(level-1))
+	return int(math.Floor(float64(base) * factor))
+}
+
+func defaultDisplayPower(spec CatalogTermSpec) int {
+	if len(spec.Moves) == 0 {
+		return 0
+	}
+	total := 0
+	count := 0
+	for _, move := range spec.Moves {
+		total += move.Damage
+		count++
+	}
+	if count == 0 {
+		return 0
+	}
+	return total / count
+}
+
+func GenerateTermStatsForTerm(termKey string, level int) TermStatBlock {
+	level = ClampLevel(level)
+	if spec, ok := LookupCatalogTerm(termKey); ok {
+		return TermStatBlock{
+			MaxHP: max(1, ScaleProgressionValue(spec.BaseHP, level)),
+			Power: max(1, ScaleProgressionValue(defaultDisplayPower(spec), level)),
+		}
 	}
 
-	hpMin := 40 * level
-	hpMax := 50 * level
-	powerBase := seededRange(fmt.Sprintf("%s:l%d:power-base", seed, level), 5, 15)
-	powerLevelFactor := seededRange(fmt.Sprintf("%s:l%d:power-level-factor", seed, level), 10, 15)
-
+	// Fallback for unknown terms: deterministic but simple.
 	return TermStatBlock{
-		MaxHP: seededRange(fmt.Sprintf("%s:l%d:hp", seed, level), hpMin, hpMax),
-		Power: powerBase + powerLevelFactor*level,
+		MaxHP: max(1, ScaleProgressionValue(100, level)),
+		Power: max(1, ScaleProgressionValue(30, level)),
 	}
+}
+
+func GenerateTermStats(termSeed string, level int) TermStatBlock {
+	return GenerateTermStatsForTerm(termSeed, level)
+}
+
+func scaledEffectForLevel(effect BattleMoveEffect, level int) BattleMoveEffect {
+	effect.Amount = ScaleProgressionValue(effect.Amount, level)
+	effect.BonusDamage = ScaleProgressionValue(effect.BonusDamage, level)
+	effect.BonusPerStack = ScaleProgressionValue(effect.BonusPerStack, level)
+	if len(effect.Sequence) > 0 {
+		next := make([]int, 0, len(effect.Sequence))
+		for _, base := range effect.Sequence {
+			next = append(next, ScaleProgressionValue(base, level))
+		}
+		effect.Sequence = next
+	}
+	return effect
+}
+
+func defaultPPForSlot(slot int) int {
+	switch slot {
+	case 1:
+		return 3
+	case 2:
+		return 4
+	case 3:
+		return 10
+	case 4:
+		return 10
+	default:
+		return 10
+	}
+}
+
+func catalogMovesForLevel(spec CatalogTermSpec, level int) []BattleMove {
+	moves := make([]BattleMove, 0, len(spec.Moves))
+	for idx, base := range spec.Moves {
+		slot := base.Slot
+		if slot <= 0 {
+			slot = idx + 1
+		}
+		effects := make([]BattleMoveEffect, 0, len(base.Effects))
+		for _, effect := range base.Effects {
+			effects = append(effects, scaledEffectForLevel(effect, level))
+		}
+		moves = append(moves, BattleMove{
+			MoveID:    strings.TrimSpace(base.MoveID),
+			Name:      strings.TrimSpace(base.Name),
+			Slot:      slot,
+			Power:     ScaleProgressionValue(base.Damage, level),
+			Accuracy:  max(1, base.Accuracy),
+			Remaining: max(1, base.PP),
+			Effects:   effects,
+		})
+	}
+	return moves
 }
 
 func ScaleMovesForLevel(termSeed string, level int, base []BattleMove) []BattleMove {
 	level = ClampLevel(level)
+	if spec, ok := LookupCatalogTerm(termSeed); ok {
+		return catalogMovesForLevel(spec, level)
+	}
+
 	if len(base) == 0 {
-		base = []BattleMove{{MoveID: "basic-hit", Name: "Basic Hit"}}
+		base = []BattleMove{{MoveID: "basic-hit", Name: "Basic Hit", Slot: 1, Power: 35, Accuracy: 100, Remaining: 10}}
 	}
 
 	out := make([]BattleMove, 0, len(base))
@@ -121,40 +206,31 @@ func ScaleMovesForLevel(termSeed string, level int, base []BattleMove) []BattleM
 		if name == "" {
 			name = moveID
 		}
-
-		baseAcc := seededRange(fmt.Sprintf("%s:l%d:%s:acc-base", termSeed, level, moveID), 50, 60)
-		levelBonus := seededRange(fmt.Sprintf("%s:l%d:%s:acc-level-bonus", termSeed, level, moveID), 3, 8)
-		acc := baseAcc + levelBonus*level
-		if acc > 100 {
+		slot := move.Slot
+		if slot <= 0 {
+			slot = i + 1
+		}
+		acc := move.Accuracy
+		if acc <= 0 {
 			acc = 100
 		}
-		basePower := seededRange(fmt.Sprintf("%s:l%d:%s:move-power-base", termSeed, level, moveID), 5, 15)
-		levelPower := seededRange(fmt.Sprintf("%s:l%d:%s:move-power-level-factor", termSeed, level, moveID), 10, 15)
-		movePower := basePower + levelPower*level
-
+		remaining := move.Remaining
+		if remaining <= 0 {
+			remaining = defaultPPForSlot(slot)
+		}
+		effects := make([]BattleMoveEffect, 0, len(move.Effects))
+		for _, effect := range move.Effects {
+			effects = append(effects, scaledEffectForLevel(effect, level))
+		}
 		out = append(out, BattleMove{
 			MoveID:    moveID,
 			Name:      name,
-			Power:     movePower,
+			Slot:      slot,
+			Power:     ScaleProgressionValue(max(0, move.Power), level),
 			Accuracy:  acc,
-			Remaining: level + 1,
+			Remaining: remaining,
+			Effects:   effects,
 		})
 	}
 	return out
-}
-
-func seededRange(seed string, minValue int, maxValue int) int {
-	if minValue > maxValue {
-		minValue, maxValue = maxValue, minValue
-	}
-	if minValue == maxValue {
-		return minValue
-	}
-	span := maxValue - minValue + 1
-	if span <= 1 {
-		return minValue
-	}
-	h := fnv.New32a()
-	_, _ = h.Write([]byte(seed))
-	return minValue + int(h.Sum32()%uint32(span))
 }

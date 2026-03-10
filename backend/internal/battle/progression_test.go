@@ -26,50 +26,51 @@ func TestLevelFromXPThresholds(t *testing.T) {
 	}
 }
 
-func TestGenerateTermStatsDeterministicAndBounded(t *testing.T) {
-	for level := MinTermLevel; level <= MaxTermLevel; level++ {
-		a := GenerateTermStats("owned-term-1", level)
-		b := GenerateTermStats("owned-term-1", level)
-		if a != b {
-			t.Fatalf("stats should be deterministic at level %d", level)
-		}
-
-		hpMin, hpMax := 40*level, 50*level
-		if a.MaxHP < hpMin || a.MaxHP > hpMax {
-			t.Fatalf("hp out of bounds at level %d: got %d want [%d,%d]", level, a.MaxHP, hpMin, hpMax)
-		}
-		powerMin, powerMax := 5+10*level, 15+15*level
-		if a.Power < powerMin || a.Power > powerMax {
-			t.Fatalf("power out of bounds at level %d: got %d want [%d,%d]", level, a.Power, powerMin, powerMax)
-		}
+func TestScaleProgressionValue(t *testing.T) {
+	if got := ScaleProgressionValue(100, 1); got != 100 {
+		t.Fatalf("level 1 scaling mismatch: %d", got)
+	}
+	if got := ScaleProgressionValue(100, 2); got != 120 {
+		t.Fatalf("level 2 scaling mismatch: %d", got)
+	}
+	if got := ScaleProgressionValue(100, 3); got != 144 {
+		t.Fatalf("level 3 scaling mismatch: %d", got)
+	}
+	if got := ScaleProgressionValue(100, 4); got != 172 {
+		t.Fatalf("level 4 scaling mismatch: %d", got)
+	}
+	if got := ScaleProgressionValue(100, 5); got != 207 {
+		t.Fatalf("level 5 scaling mismatch: %d", got)
 	}
 }
 
-func TestScaleMovesForLevelBounds(t *testing.T) {
-	base := []BattleMove{
-		{MoveID: "m1", Name: "Move 1"},
-		{MoveID: "m2", Name: "Move 2"},
+func TestGenerateTermStatsFromCatalog(t *testing.T) {
+	statsL1 := GenerateTermStatsForTerm("recursion", 1)
+	if statsL1.MaxHP != 148 {
+		t.Fatalf("expected recursion L1 hp 148, got %d", statsL1.MaxHP)
 	}
-	for level := MinTermLevel; level <= MaxTermLevel; level++ {
-		moves := ScaleMovesForLevel("owned-term-1", level, base)
-		if len(moves) != len(base) {
-			t.Fatalf("expected %d moves, got %d", len(base), len(moves))
-		}
-		for _, move := range moves {
-			if move.Remaining != level+1 {
-				t.Fatalf("move remaining should equal level+1: got %d want %d", move.Remaining, level+1)
-			}
-			minPower, maxPower := 5+10*level, 15+15*level
-			if move.Power < minPower || move.Power > maxPower {
-				t.Fatalf("move power out of bounds at level %d: %d", level, move.Power)
-			}
-			minAcc, maxAcc := 50+3*level, 60+8*level
-			if maxAcc > 100 {
-				maxAcc = 100
-			}
-			if move.Accuracy < minAcc || move.Accuracy > maxAcc {
-				t.Fatalf("move accuracy out of bounds at level %d: %d", level, move.Accuracy)
-			}
-		}
+	statsL2 := GenerateTermStatsForTerm("recursion", 2)
+	if statsL2.MaxHP != 177 {
+		t.Fatalf("expected recursion L2 hp 177, got %d", statsL2.MaxHP)
+	}
+}
+
+func TestScaleMovesForLevel_CatalogPPAndAccStable(t *testing.T) {
+	movesL1 := ScaleMovesForLevel("react", 1, nil)
+	movesL3 := ScaleMovesForLevel("react", 3, nil)
+	if len(movesL1) != 4 || len(movesL3) != 4 {
+		t.Fatalf("expected 4 catalog moves, got %d and %d", len(movesL1), len(movesL3))
+	}
+	if movesL1[1].Power != 30 {
+		t.Fatalf("expected react util2 L1 damage 30, got %d", movesL1[1].Power)
+	}
+	if movesL3[1].Power != 43 {
+		t.Fatalf("expected react util2 L3 damage 43, got %d", movesL3[1].Power)
+	}
+	if movesL1[0].Remaining != movesL3[0].Remaining {
+		t.Fatalf("expected PP unchanged across levels")
+	}
+	if movesL1[0].Accuracy != movesL3[0].Accuracy {
+		t.Fatalf("expected accuracy unchanged across levels")
 	}
 }

@@ -64,13 +64,23 @@ func main() {
 	if err := userRepo.BackfillOwnedTermsLevelOne(ctx); err != nil {
 		log.Fatalf("owned term backfill failed: %v", err)
 	}
+	if err := userRepo.BackfillRenameGolangTermToClaude(ctx); err != nil {
+		log.Fatalf("term rename backfill failed: %v", err)
+	}
+	if err := userRepo.SyncRosterCatalogDefinitions(ctx); err != nil {
+		log.Fatalf("term definition sync failed: %v", err)
+	}
+	if err := userRepo.BackfillOwnedTermsCatalogStats(ctx); err != nil {
+		log.Fatalf("owned term catalog stat backfill failed: %v", err)
+	}
 
 	hub := realtime.NewBattleHub()
 	battleService := battle.NewService(battle.ServiceConfig{
-		BattleStore:   battleRedisRepo,
-		PresenceStore: presenceRepo,
-		RosterStore:   termRepo,
+		BattleStore:      battleRedisRepo,
+		PresenceStore:    presenceRepo,
+		RosterStore:      termRepo,
 		WildOutcomeStore: userRepo,
+		TermRestoreStore: userRepo,
 		CompleteStore:    battleHistoryRepo,
 		Broadcaster:      hub,
 		RosterSize:       1,

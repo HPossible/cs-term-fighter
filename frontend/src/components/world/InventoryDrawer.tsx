@@ -106,7 +106,6 @@ export function InventoryPanel({ terms, selectedTermIds, selectionError, onToggl
           <div className="term-stat-row">
             <span>Level {hoveredTerm.level}</span>
             <span>XP {hoveredTerm.xp}</span>
-            <span>Power {hoveredTerm.power}</span>
             <span>HP {hoveredTerm.currentHp}/{hoveredTerm.maxHp}</span>
           </div>
           <div className="term-hp-bar">

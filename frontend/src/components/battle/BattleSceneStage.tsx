@@ -1,5 +1,6 @@
 import type { BattleSideState, BattleTermState } from '../../types/battle'
 import { fallbackTermImageUrl, resolveTermImageUrl } from '../../lib/termImage'
+import { resolveBattleStatusCues } from '../../lib/battleStatusCues'
 
 type BattleSceneStageProps = {
   me: BattleSideState | null
@@ -21,7 +22,12 @@ function displayHp(value: number): number {
   return Math.max(0, Math.round(value))
 }
 
-function renderHud(side: BattleSideState | null, term: BattleTermState | null, tone: 'self' | 'opponent') {
+function renderHud(
+  side: BattleSideState | null,
+  term: BattleTermState | null,
+  tone: 'self' | 'opponent',
+  showStatusCues: boolean,
+) {
   if (!side || !term) {
     return (
       <div className={`battle-term-hud battle-term-hud-${tone}`}>
@@ -47,6 +53,15 @@ function renderHud(side: BattleSideState | null, term: BattleTermState | null, t
       <p className="battle-hud-sub">
         {displayHp(term.hp)}/{term.maxHp}
       </p>
+      {showStatusCues ? (
+        <div className="battle-status-cues" aria-label="Active status cues">
+          {resolveBattleStatusCues(term).map((cue) => (
+            <span key={cue.id} className="battle-status-cue" title={cue.tooltip}>
+              {cue.label}
+            </span>
+          ))}
+        </div>
+      ) : null}
     </div>
   )
 }
@@ -58,8 +73,8 @@ export function BattleSceneStage({ me, opponent, myActiveTerm, opponentActiveTer
       <div className="battle-ground battle-ground-opponent" aria-hidden="true" />
       <div className="battle-ground battle-ground-self" aria-hidden="true" />
 
-      {renderHud(opponent, opponentActiveTerm, 'opponent')}
-      {renderHud(me, myActiveTerm, 'self')}
+      {renderHud(opponent, opponentActiveTerm, 'opponent', true)}
+      {renderHud(me, myActiveTerm, 'self', true)}
 
       <img
         className="battle-sprite battle-sprite-opponent"

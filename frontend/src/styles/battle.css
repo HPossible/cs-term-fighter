@@ -243,6 +243,28 @@
   background: linear-gradient(90deg, #b8dc45 0%, #42a54d 100%);
 }
 
+.battle-status-cues {
+  margin-top: 0.35rem;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.26rem;
+  min-height: 1.1rem;
+}
+
+.battle-status-cue {
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid rgba(33, 66, 95, 0.4);
+  border-radius: 999px;
+  padding: 0.1rem 0.42rem;
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  color: #1a3049;
+  background: rgba(225, 239, 250, 0.92);
+  cursor: help;
+}
+
 .battle-term-hud-opponent {
   top: 5%;
   right: 8%;
@@ -358,6 +380,54 @@
 .battle-subpanel-button span {
   color: #d0e1f2;
   font-size: 0.8rem;
+}
+
+.battle-move-card {
+  position: relative;
+}
+
+.battle-move-action {
+  width: 100%;
+}
+
+.battle-move-help {
+  position: absolute;
+  top: 0.34rem;
+  right: 0.34rem;
+  width: 1.18rem;
+  height: 1.18rem;
+  border: 1px solid rgba(196, 214, 233, 0.7);
+  border-radius: 999px;
+  background: rgba(10, 18, 28, 0.72);
+  color: #e2f0ff;
+  font-size: 0.74rem;
+  font-weight: 800;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.battle-move-help:hover {
+  background: rgba(20, 36, 52, 0.9);
+}
+
+.battle-move-help-popover {
+  margin-top: 0.34rem;
+  border: 1px solid rgba(147, 186, 217, 0.56);
+  border-radius: 8px;
+  background: rgba(8, 17, 28, 0.92);
+  color: #e6f0fb;
+  padding: 0.38rem 0.45rem;
+  display: grid;
+  gap: 0.22rem;
+  font-size: 0.74rem;
+  line-height: 1.32;
+}
+
+.battle-move-help-popover p {
+  margin: 0;
 }
 
 .battle-back-button {
@@ -528,5 +598,15 @@
     right: auto;
     width: min(320px, calc(100vw - 1.1rem));
     padding: 0.52rem 0.62rem;
+  }
+
+  .battle-status-cue {
+    font-size: 0.62rem;
+    padding: 0.08rem 0.34rem;
+  }
+
+  .battle-move-help {
+    top: 0.28rem;
+    right: 0.28rem;
   }
 }

@@ -2,6 +2,7 @@ package pgstore
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -314,12 +315,17 @@ func (r *UserRepo) EnsureStarterRoster(ctx context.Context, userID string, roste
 		return fmt.Errorf("user id is required")
 	}
 	var termDefinitionID string
-	if err := r.db.QueryRow(ctx, `SELECT id::text FROM term_definitions ORDER BY random() LIMIT 1`).Scan(&termDefinitionID); err != nil {
+	var termKey string
+	var termName string
+	if err := r.db.QueryRow(ctx, `SELECT id::text, COALESCE(term_key, ''), COALESCE(name, '') FROM term_definitions ORDER BY random() LIMIT 1`).Scan(&termDefinitionID, &termKey, &termName); err != nil {
 		return err
 	}
 
 	ownedTermID := uuid.NewString()
-	stats := battle.GenerateTermStats(ownedTermID, battle.MinTermLevel)
+	if strings.TrimSpace(termKey) == "" {
+		termKey = termName
+	}
+	stats := battle.GenerateTermStatsForTerm(termKey, battle.MinTermLevel)
 
 	_, err := r.db.Exec(ctx, `
 		INSERT INTO owned_terms (
@@ -365,31 +371,248 @@ func (r *UserRepo) BackfillOwnedTermsLevelOne(ctx context.Context) error {
 		return tx.Commit(ctx)
 	}
 
-	rows, err := tx.Query(ctx, `SELECT id::text FROM owned_terms FOR UPDATE`)
+	rows, err := tx.Query(ctx, `
+		SELECT ot.id::text, COALESCE(td.term_key, ''), COALESCE(td.name, '')
+		FROM owned_terms ot
+		JOIN term_definitions td ON td.id = ot.term_definition_id
+		FOR UPDATE
+	`)
 	if err != nil {
 		return err
 	}
 	defer rows.Close()
 
-	ownedTermIDs := make([]string, 0, 64)
+	type ownedTermSeed struct {
+		id      string
+		termKey string
+	}
+	ownedTermIDs := make([]ownedTermSeed, 0, 64)
 	for rows.Next() {
 		var termID string
-		if err := rows.Scan(&termID); err != nil {
+		var termKey string
+		var termName string
+		if err := rows.Scan(&termID, &termKey, &termName); err != nil {
 			return err
 		}
-		ownedTermIDs = append(ownedTermIDs, termID)
+		if strings.TrimSpace(termKey) == "" {
+			termKey = termName
+		}
+		ownedTermIDs = append(ownedTermIDs, ownedTermSeed{id: termID, termKey: termKey})
 	}
 	if err := rows.Err(); err != nil {
 		return err
 	}
 
-	for _, termID := range ownedTermIDs {
-		stats := battle.GenerateTermStats(termID, battle.MinTermLevel)
+	for _, term := range ownedTermIDs {
+		stats := battle.GenerateTermStatsForTerm(term.termKey, battle.MinTermLevel)
 		if _, err := tx.Exec(ctx, `
 			UPDATE owned_terms
 			SET level = $1, xp = 0, current_hp = $2, max_hp = $2, power = $3
 			WHERE id = $4::uuid
-		`, battle.MinTermLevel, stats.MaxHP, stats.Power, termID); err != nil {
+		`, battle.MinTermLevel, stats.MaxHP, stats.Power, term.id); err != nil {
+			return err
+		}
+	}
+
+	if _, err := tx.Exec(ctx, `INSERT INTO app_migrations(name) VALUES ($1) ON CONFLICT (name) DO NOTHING`, migrationName); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
+func (r *UserRepo) BackfillRenameGolangTermToClaude(ctx context.Context) error {
+	tx, err := r.db.BeginTx(ctx, pgx.TxOptions{})
+	if err != nil {
+		return err
+	}
+	defer func() {
+		_ = tx.Rollback(ctx)
+	}()
+
+	if _, err := tx.Exec(ctx, `
+		CREATE TABLE IF NOT EXISTS app_migrations (
+			name TEXT PRIMARY KEY,
+			applied_at TIMESTAMPTZ NOT NULL DEFAULT now()
+		)
+	`); err != nil {
+		return err
+	}
+
+	const migrationName = "rename_term_golang_to_claude_v1"
+	var alreadyApplied bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM app_migrations WHERE name = $1)`, migrationName).Scan(&alreadyApplied); err != nil {
+		return err
+	}
+	if alreadyApplied {
+		return tx.Commit(ctx)
+	}
+
+	if _, err := tx.Exec(ctx, `
+		UPDATE term_definitions
+		SET term_key = 'claude',
+		    name = 'Claude'
+		WHERE term_key = 'golang'
+	`); err != nil {
+		return err
+	}
+
+	if _, err := tx.Exec(ctx, `INSERT INTO app_migrations(name) VALUES ($1) ON CONFLICT (name) DO NOTHING`, migrationName); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
+func (r *UserRepo) SyncRosterCatalogDefinitions(ctx context.Context) error {
+	tx, err := r.db.BeginTx(ctx, pgx.TxOptions{})
+	if err != nil {
+		return err
+	}
+	defer func() {
+		_ = tx.Rollback(ctx)
+	}()
+
+	if _, err := tx.Exec(ctx, `
+		CREATE TABLE IF NOT EXISTS app_migrations (
+			name TEXT PRIMARY KEY,
+			applied_at TIMESTAMPTZ NOT NULL DEFAULT now()
+		)
+	`); err != nil {
+		return err
+	}
+
+	const migrationName = "sync_term_definitions_roster_v2"
+	var alreadyApplied bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM app_migrations WHERE name = $1)`, migrationName).Scan(&alreadyApplied); err != nil {
+		return err
+	}
+	if alreadyApplied {
+		return tx.Commit(ctx)
+	}
+
+	for _, term := range battle.CatalogTerms() {
+		if len(term.Moves) == 0 {
+			continue
+		}
+		totalDamage := 0
+		for _, move := range term.Moves {
+			totalDamage += move.Damage
+		}
+		basePower := 0
+		if len(term.Moves) > 0 {
+			basePower = totalDamage / len(term.Moves)
+		}
+
+		baseStatsJSON, err := json.Marshal(map[string]any{
+			"hp":    term.BaseHP,
+			"power": basePower,
+			"role":  term.Role,
+		})
+		if err != nil {
+			return err
+		}
+		movesJSON, err := json.Marshal(term.Moves)
+		if err != nil {
+			return err
+		}
+
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO term_definitions (term_key, name, rarity, base_stats, moves)
+			VALUES ($1, $2, $3, $4::jsonb, $5::jsonb)
+			ON CONFLICT (term_key) DO UPDATE SET
+				name = EXCLUDED.name,
+				rarity = EXCLUDED.rarity,
+				base_stats = EXCLUDED.base_stats,
+				moves = EXCLUDED.moves
+		`, term.TermKey, term.Name, term.Rarity, baseStatsJSON, movesJSON); err != nil {
+			return err
+		}
+	}
+
+	if _, err := tx.Exec(ctx, `INSERT INTO app_migrations(name) VALUES ($1) ON CONFLICT (name) DO NOTHING`, migrationName); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
+func (r *UserRepo) BackfillOwnedTermsCatalogStats(ctx context.Context) error {
+	tx, err := r.db.BeginTx(ctx, pgx.TxOptions{})
+	if err != nil {
+		return err
+	}
+	defer func() {
+		_ = tx.Rollback(ctx)
+	}()
+
+	if _, err := tx.Exec(ctx, `
+		CREATE TABLE IF NOT EXISTS app_migrations (
+			name TEXT PRIMARY KEY,
+			applied_at TIMESTAMPTZ NOT NULL DEFAULT now()
+		)
+	`); err != nil {
+		return err
+	}
+
+	const migrationName = "owned_terms_catalog_stats_v2"
+	var alreadyApplied bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM app_migrations WHERE name = $1)`, migrationName).Scan(&alreadyApplied); err != nil {
+		return err
+	}
+	if alreadyApplied {
+		return tx.Commit(ctx)
+	}
+
+	rows, err := tx.Query(ctx, `
+		SELECT
+			ot.id::text,
+			ot.level,
+			ot.current_hp,
+			COALESCE(td.term_key, ''),
+			COALESCE(td.name, '')
+		FROM owned_terms ot
+		JOIN term_definitions td ON td.id = ot.term_definition_id
+		FOR UPDATE
+	`)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+
+	type ownedTermRecord struct {
+		ID        string
+		Level     int
+		CurrentHP int
+		TermKey   string
+		TermName  string
+	}
+	records := make([]ownedTermRecord, 0, 128)
+	for rows.Next() {
+		var rec ownedTermRecord
+		if err := rows.Scan(&rec.ID, &rec.Level, &rec.CurrentHP, &rec.TermKey, &rec.TermName); err != nil {
+			return err
+		}
+		records = append(records, rec)
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+
+	for _, rec := range records {
+		termKey := strings.TrimSpace(rec.TermKey)
+		if termKey == "" {
+			termKey = rec.TermName
+		}
+		stats := battle.GenerateTermStatsForTerm(termKey, battle.ClampLevel(rec.Level))
+		currentHP := rec.CurrentHP
+		if currentHP <= 0 {
+			currentHP = 0
+		} else {
+			currentHP = min(currentHP, stats.MaxHP)
+		}
+		if _, err := tx.Exec(ctx, `
+			UPDATE owned_terms
+			SET current_hp = $1, max_hp = $2, power = $3
+			WHERE id = $4::uuid
+		`, currentHP, stats.MaxHP, stats.Power, rec.ID); err != nil {
 			return err
 		}
 	}
@@ -441,6 +664,22 @@ func (r *UserRepo) ApplyWildBattleOutcome(ctx context.Context, outcome battle.Wi
 	return tx.Commit(ctx)
 }
 
+func (r *UserRepo) RestoreAllTermsToFullHP(ctx context.Context, userID string) error {
+	userID = strings.TrimSpace(userID)
+	if userID == "" {
+		return fmt.Errorf("user id is required")
+	}
+	if _, err := uuid.Parse(userID); err != nil {
+		return fmt.Errorf("invalid user id")
+	}
+	_, err := r.db.Exec(ctx, `
+		UPDATE owned_terms
+		SET current_hp = max_hp
+		WHERE user_id = $1::uuid
+	`, userID)
+	return err
+}
+
 func (r *UserRepo) applyXPToOwnedTermsTx(ctx context.Context, tx pgx.Tx, userID string, ownedTermIDs []string, xpGain int) error {
 	if xpGain <= 0 || len(ownedTermIDs) == 0 {
 		return nil
@@ -448,21 +687,27 @@ func (r *UserRepo) applyXPToOwnedTermsTx(ctx context.Context, tx pgx.Tx, userID 
 	for _, ownedTermID := range ownedTermIDs {
 		var level int
 		var xp int
+		var termKey string
+		var termName string
 		err := tx.QueryRow(ctx, `
-			SELECT level, xp
-			FROM owned_terms
-			WHERE id = $1::uuid AND user_id = $2::uuid
+			SELECT ot.level, ot.xp, COALESCE(td.term_key, ''), COALESCE(td.name, '')
+			FROM owned_terms ot
+			JOIN term_definitions td ON td.id = ot.term_definition_id
+			WHERE ot.id = $1::uuid AND ot.user_id = $2::uuid
 			FOR UPDATE
-		`, ownedTermID, userID).Scan(&level, &xp)
+		`, ownedTermID, userID).Scan(&level, &xp, &termKey, &termName)
 		if errors.Is(err, pgx.ErrNoRows) {
 			continue
 		}
 		if err != nil {
 			return err
 		}
+		if strings.TrimSpace(termKey) == "" {
+			termKey = termName
+		}
 
 		nextXP, nextLevel := battle.ApplyXPGain(xp, xpGain)
-		stats := battle.GenerateTermStats(ownedTermID, nextLevel)
+		stats := battle.GenerateTermStatsForTerm(termKey, nextLevel)
 		if _, err := tx.Exec(ctx, `
 			UPDATE owned_terms
 			SET xp = $1, level = $2, current_hp = $3, max_hp = $3, power = $4
@@ -497,7 +742,7 @@ func (r *UserRepo) captureOrMergeWildTermTx(ctx context.Context, tx pgx.Tx, user
 			return nil
 		}
 		nextXP, nextLevel := battle.ApplyXPGain(existingXP, mergeXPGain)
-		stats := battle.GenerateTermStats(existingOwnedTermID, nextLevel)
+		stats := battle.GenerateTermStatsForTerm(termKey, nextLevel)
 		_, err = tx.Exec(ctx, `
 			UPDATE owned_terms
 			SET xp = $1, level = $2, current_hp = $3, max_hp = $3, power = $4
@@ -513,7 +758,7 @@ func (r *UserRepo) captureOrMergeWildTermTx(ctx context.Context, tx pgx.Tx, user
 	if capturedLevel > 4 {
 		capturedLevel = 4
 	}
-	stats := battle.GenerateTermStats(ownedTermID, capturedLevel)
+	stats := battle.GenerateTermStatsForTerm(termKey, capturedLevel)
 
 	commandTag, err := tx.Exec(ctx, `
 		INSERT INTO owned_terms (

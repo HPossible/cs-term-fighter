@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"hash/fnv"
-	"math"
 )
 
 func MoveHits(seed string, turn int, actorID, moveID string, accuracy int) bool {
@@ -20,21 +19,25 @@ func MoveHits(seed string, turn int, actorID, moveID string, accuracy int) bool 
 	return roll <= accuracy
 }
 
-func CalculateDamage(attacker, defender *BattleTermState, move BattleMove) int {
-	base := float64(move.Power) + float64(attacker.Power)*0.35 - float64(defender.Power)*0.20
-	return max(1, int(math.Floor(base)))
+func CalculateDamage(_ *BattleTermState, _ *BattleTermState, move BattleMove) int {
+	if move.Power < 0 {
+		return 0
+	}
+	return move.Power
 }
 
 func DecodeMoves(raw []byte) []BattleMove {
 	moves := make([]BattleMove, 0, 4)
 
 	var objMoves []struct {
-		ID       string `json:"id"`
-		MoveID   string `json:"moveId"`
-		Name     string `json:"name"`
-		Power    int    `json:"power"`
-		Accuracy int    `json:"accuracy"`
-		PP       int    `json:"pp"`
+		ID       string             `json:"id"`
+		MoveID   string             `json:"moveId"`
+		Name     string             `json:"name"`
+		Slot     int                `json:"slot"`
+		Power    int                `json:"power"`
+		Accuracy int                `json:"accuracy"`
+		PP       int                `json:"pp"`
+		Effects  []BattleMoveEffect `json:"effects"`
 	}
 	if err := json.Unmarshal(raw, &objMoves); err == nil && len(objMoves) > 0 {
 		for i, m := range objMoves {
@@ -52,24 +55,26 @@ func DecodeMoves(raw []byte) []BattleMove {
 			if name == "" {
 				name = moveID
 			}
-			power := m.Power
-			if power <= 0 {
-				power = 35
-			}
 			acc := m.Accuracy
 			if acc <= 0 {
 				acc = 100
 			}
 			pp := m.PP
 			if pp <= 0 {
-				pp = 20
+				pp = defaultPPForSlot(i + 1)
+			}
+			slot := m.Slot
+			if slot <= 0 {
+				slot = i + 1
 			}
 			moves = append(moves, BattleMove{
 				MoveID:    moveID,
 				Name:      name,
-				Power:     power,
+				Slot:      slot,
+				Power:     max(0, m.Power),
 				Accuracy:  acc,
 				Remaining: pp,
+				Effects:   m.Effects,
 			})
 		}
 		return moves
@@ -88,15 +93,19 @@ func DecodeMoves(raw []byte) []BattleMove {
 			moves = append(moves, BattleMove{
 				MoveID:    id,
 				Name:      name,
+				Slot:      i + 1,
 				Power:     35,
 				Accuracy:  100,
-				Remaining: 20,
+				Remaining: defaultPPForSlot(i + 1),
 			})
 		}
 		return moves
 	}
 
 	return []BattleMove{
-		{MoveID: "basic-hit", Name: "Basic Hit", Power: 35, Accuracy: 100, Remaining: 30},
+		{MoveID: "basic-hit", Name: "Basic Hit", Slot: 1, Power: 35, Accuracy: 100, Remaining: defaultPPForSlot(1)},
+		{MoveID: "basic-rush", Name: "Basic Rush", Slot: 2, Power: 30, Accuracy: 100, Remaining: defaultPPForSlot(2)},
+		{MoveID: "basic-jolt", Name: "Basic Jolt", Slot: 3, Power: 25, Accuracy: 98, Remaining: defaultPPForSlot(3)},
+		{MoveID: "basic-guard", Name: "Basic Guard", Slot: 4, Power: 20, Accuracy: 96, Remaining: defaultPPForSlot(4)},
 	}
 }

@@ -233,8 +233,8 @@ VALUES
   ),
   (
     'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa5',
-    'golang',
-    'Golang',
+    'claude',
+    'Claude',
     'RARE',
     '{"hp": 118, "power": 44}'::jsonb,
     '[
@@ -309,7 +309,12 @@ VALUES
       {"moveId":"self-similar-strike","name":"Self Similar Strike","power":44,"accuracy":92,"pp":16}
     ]'::jsonb
   )
-ON CONFLICT (term_key) DO NOTHING;
+ON CONFLICT (id) DO UPDATE SET
+  term_key = EXCLUDED.term_key,
+  name = EXCLUDED.name,
+  rarity = EXCLUDED.rarity,
+  base_stats = EXCLUDED.base_stats,
+  moves = EXCLUDED.moves;
 
 INSERT INTO owned_terms (id, user_id, term_definition_id, nickname, level, xp, current_hp, max_hp, power)
 VALUES
@@ -317,6 +322,6 @@ VALUES
   ('bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbb002', '11111111-1111-1111-1111-111111111111', 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa2', 'Gitty', 8, 0, 108, 108, 48),
   ('bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbb003', '11111111-1111-1111-1111-111111111111', 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa3', 'Dock', 8, 0, 120, 120, 43),
   ('bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbb004', '22222222-2222-2222-2222-222222222222', 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa4', 'Reacty', 8, 0, 110, 110, 46),
-  ('bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbb005', '22222222-2222-2222-2222-222222222222', 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa5', 'GoGo', 8, 0, 118, 118, 44),
+  ('bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbb005', '22222222-2222-2222-2222-222222222222', 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa5', 'Claudey', 8, 0, 118, 118, 44),
   ('bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbb006', '22222222-2222-2222-2222-222222222222', 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa6', 'Redi', 8, 0, 106, 106, 47)
 ON CONFLICT (id) DO NOTHING;

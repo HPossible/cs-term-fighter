@@ -1,17 +1,26 @@
 import '../styles/login.css'
+import chatgptIcon from '../assets/terms/chatgpt.png'
+import claudeIcon from '../assets/terms/claude.png'
+import cppIcon from '../assets/terms/c++.png'
+import dockerIcon from '../assets/terms/docker.png'
+import gitIcon from '../assets/terms/git.png'
+import javaIcon from '../assets/terms/java.png'
+import pythonIcon from '../assets/terms/python.png'
+import reactIcon from '../assets/terms/react.png'
+import recursionIcon from '../assets/terms/recursion.png'
 
 export function LoginPage() {
-  const termEntries = Object.entries(
-    import.meta.glob('../assets/terms/*.png', { eager: true, import: 'default' })
-  ) as [string, string][]
-
-  const terms = termEntries
-    .sort(([a], [b]) => a.localeCompare(b))
-    .slice(0, 9)
-    .map(([path, src]) => ({
-      name: path.split('/').pop()?.replace('.png', '').toUpperCase() ?? 'TERM',
-      src,
-    }))
+  const terms = [
+    { name: 'PYTHON', src: pythonIcon },
+    { name: 'GIT', src: gitIcon },
+    { name: 'DOCKER', src: dockerIcon },
+    { name: 'REACT', src: reactIcon },
+    { name: 'CLAUDE', src: claudeIcon },
+    { name: 'CHATGPT', src: chatgptIcon },
+    { name: 'C++', src: cppIcon },
+    { name: 'JAVA', src: javaIcon },
+    { name: 'RECURSION', src: recursionIcon },
+  ]
 
   const handleGoogleLogin = () => {
     const apiBase = (import.meta.env.VITE_API_BASE_URL as string | undefined)?.replace(/\/$/, '') || 'http://localhost:3001'
@@ -21,7 +30,7 @@ export function LoginPage() {
   return (
     <main className="login-bg min-h-screen px-4 py-4 md:px-5 md:py-5">
       <section className="login-shell mx-auto grid h-[calc(100vh-2.5rem)] w-full max-w-[92vw] gap-6 p-4 md:grid-cols-2 md:gap-8 md:p-6">
-        <div className="grid h-full grid-cols-3 gap-4">
+        <div className="grid h-full grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4 lg:grid-cols-5">
           {terms.map((term) => (
             <div key={term.name} className="pixel-tile flex flex-col items-center justify-center p-3 text-center">
               <img src={term.src} alt={term.name} className="pixel-img mx-auto h-26 w-26 object-contain" />

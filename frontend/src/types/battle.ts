@@ -4,9 +4,37 @@ export type BattleActionMode = 'COMMAND' | 'FIGHT' | 'SWITCH'
 export type BattleMove = {
   moveId: string
   name: string
+  slot?: number
   power: number
   accuracy: number
   remaining: number
+  effects?: BattleMoveEffect[]
+}
+
+export type BattleMoveEffect = {
+  type: string
+  amount?: number
+  duration?: number
+  requiredPrevSlot?: number
+  bonusDamage?: number
+  bonusPerStack?: number
+  maxStacks?: number
+  multiplier?: number
+  sequence?: number[]
+}
+
+export type BattlePoisonState = {
+  sequence?: number[]
+  index?: number
+}
+
+export type BattleTermVolatileState = {
+  lastSuccessfulMoveSlot?: number
+  lastMoveHit?: boolean
+  nextDamageMultiplier?: number
+  routineStacks?: number
+  previousTurnStartHp?: number
+  poisons?: BattlePoisonState[]
 }
 
 export type BattleTermState = {
@@ -23,6 +51,7 @@ export type BattleTermState = {
   power: number
   fainted: boolean
   moves: BattleMove[]
+  volatile?: BattleTermVolatileState
 }
 
 export type BattleSideState = {

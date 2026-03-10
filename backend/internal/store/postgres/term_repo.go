@@ -149,7 +149,11 @@ func (r *TermRepo) LoadBattleSide(ctx context.Context, userID string, limit int,
 
 		level = battle.ClampLevel(level)
 		xp = battle.ClampXP(xp)
-		moves := battle.ScaleMovesForLevel(ownedID, level, battle.DecodeMoves(movesRaw))
+		stats := battle.GenerateTermStatsForTerm(termKey, level)
+		moves := battle.ScaleMovesForLevel(termKey, level, battle.DecodeMoves(movesRaw))
+		hp = stats.MaxHP
+		_ = maxHP
+		_ = power
 
 		side.Username = username
 		side.StartingElo = elo
@@ -164,9 +168,9 @@ func (r *TermRepo) LoadBattleSide(ctx context.Context, userID string, limit int,
 			Level:       level,
 			XP:          xp,
 			HP:          hp,
-			MaxHP:       maxHP,
-			Power:       power,
-			Fainted:     hp <= 0,
+			MaxHP:       stats.MaxHP,
+			Power:       stats.Power,
+			Fainted:     false,
 			Moves:       moves,
 		})
 	}
@@ -293,6 +297,10 @@ func (r *TermRepo) ListOwnedTerms(ctx context.Context, userID string) ([]battle.
 
 		level = battle.ClampLevel(level)
 		xp = battle.ClampXP(xp)
+		stats := battle.GenerateTermStatsForTerm(termKey, level)
+		hp = stats.MaxHP
+		_ = maxHP
+		_ = power
 
 		terms = append(terms, battle.BattleTermState{
 			OwnedTermID: ownedID,
@@ -304,10 +312,10 @@ func (r *TermRepo) ListOwnedTerms(ctx context.Context, userID string) ([]battle.
 			Level:       level,
 			XP:          xp,
 			HP:          hp,
-			MaxHP:       maxHP,
-			Power:       power,
-			Fainted:     hp <= 0,
-			Moves:       battle.ScaleMovesForLevel(ownedID, level, battle.DecodeMoves(movesRaw)),
+			MaxHP:       stats.MaxHP,
+			Power:       stats.Power,
+			Fainted:     false,
+			Moves:       battle.ScaleMovesForLevel(termKey, level, battle.DecodeMoves(movesRaw)),
 		})
 	}
 	if err := rows.Err(); err != nil {
