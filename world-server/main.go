@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"math/rand"
@@ -388,7 +389,7 @@ func (h *worldHub) run(ctx context.Context) {
 		case cmd := <-h.battleCreated:
 			h.handleBattleInviteCreated(cmd)
 		case <-ticker.C:
-			res := h.world.Tick(h.tickInterval.Seconds())
+			res := h.tickWorldLocked()
 			now := h.now().UTC()
 			h.expirePendingInvites(now)
 
@@ -425,9 +426,18 @@ func (h *worldHub) handleRegister(cmd registerCommand) {
 		err   error
 	)
 	if cmd.tile != nil {
-		state, err = h.world.AddPlayerAtTile(playerID, *cmd.tile)
+		if _, occupiedByPokemon := h.findWildPokemonByTile(*cmd.tile); occupiedByPokemon {
+			err = errors.New("world: spawn tile occupied by pokemon")
+		} else {
+			state, err = h.world.AddPlayerAtTile(playerID, *cmd.tile)
+		}
 	} else {
-		state, err = h.world.AddPlayer(playerID)
+		spawn, spawnErr := h.randomPlayerSpawnTileLocked(h.world.Snapshot())
+		if spawnErr != nil {
+			err = spawnErr
+		} else {
+			state, err = h.world.AddPlayerAtTile(playerID, spawn)
+		}
 	}
 	if err != nil {
 		h.sendToClient(cmd.client, wsServerMessage{Type: "error", Error: err.Error()})
@@ -444,6 +454,58 @@ func (h *worldHub) handleRegister(cmd registerCommand) {
 		Player:   &state,
 		Pokemons: h.snapshotWildPokemons(),
 	})
+}
+
+func (h *worldHub) tickWorldLocked() gamemap.TickResult {
+	blockedInputs := h.suppressInputsIntoWildPokemonTilesLocked()
+	res := h.world.Tick(h.tickInterval.Seconds())
+	h.restoreSuppressedInputsLocked(blockedInputs)
+	return res
+}
+
+func (h *worldHub) suppressInputsIntoWildPokemonTilesLocked() map[string]gamemap.InputMask {
+	if len(h.wildPokemons) == 0 {
+		return nil
+	}
+
+	blockedTiles := make(map[gamemap.TilePos]struct{}, len(h.wildPokemons))
+	for _, pokemon := range h.wildPokemons {
+		blockedTiles[pokemon.Tile] = struct{}{}
+	}
+
+	snapshot := h.world.Snapshot()
+	suppressed := make(map[string]gamemap.InputMask)
+	for _, player := range snapshot.Players {
+		if player.Input == 0 {
+			continue
+		}
+
+		nextTile, moved, _ := h.world.Grid().MoveTile(player.Tile, player.Input)
+		if !moved {
+			continue
+		}
+		if _, blocked := blockedTiles[nextTile]; !blocked {
+			continue
+		}
+		if err := h.world.SetPlayerInput(player.ID, 0); err != nil {
+			log.Printf("world: suppress input into pokemon tile failed for %s: %v", player.ID, err)
+			continue
+		}
+		suppressed[player.ID] = player.Input
+	}
+
+	if len(suppressed) == 0 {
+		return nil
+	}
+	return suppressed
+}
+
+func (h *worldHub) restoreSuppressedInputsLocked(suppressed map[string]gamemap.InputMask) {
+	for playerID, input := range suppressed {
+		if err := h.world.SetPlayerInput(playerID, input); err != nil {
+			log.Printf("world: restore suppressed input failed for %s: %v", playerID, err)
+		}
+	}
 }
 
 func (h *worldHub) removeClient(c *wsClient) {
@@ -494,6 +556,14 @@ func (h *worldHub) findWildPokemonByTile(tile gamemap.TilePos) (wsWildPokemon, b
 		}
 	}
 	return wsWildPokemon{}, false
+}
+
+func (h *worldHub) randomPlayerSpawnTileLocked(snapshot gamemap.WorldSnapshot) (gamemap.TilePos, error) {
+	candidates := h.availableWildSpawnTiles(snapshot)
+	if len(candidates) == 0 {
+		return gamemap.TilePos{}, errors.New("world: no walkable spawn tile found")
+	}
+	return candidates[h.rng.Intn(len(candidates))], nil
 }
 
 func (h *worldHub) fillWildPokemonToCapLocked(snapshot gamemap.WorldSnapshot) {
