@@ -47,7 +47,8 @@
 .battle-notification-ticker {
   position: fixed;
   top: 0.9rem;
-  right: 0.9rem;
+  left: 0.9rem;
+  right: auto;
   width: min(380px, calc(100vw - 1.8rem));
   border: 1px solid rgba(173, 208, 235, 0.56);
   border-radius: 12px;
@@ -88,41 +89,6 @@
   50% {
     opacity: 0;
   }
-}
-
-.battle-audio-controls {
-  position: fixed;
-  top: 0.95rem;
-  left: 0.9rem;
-  display: flex;
-  align-items: center;
-  gap: 0.55rem;
-  border: 1px solid rgba(161, 196, 225, 0.52);
-  border-radius: 10px;
-  padding: 0.4rem 0.55rem;
-  background: rgba(8, 19, 31, 0.86);
-  color: #e7f3ff;
-  z-index: 30;
-}
-
-.battle-audio-controls button {
-  border: 1px solid #6989a9;
-  border-radius: 8px;
-  background: linear-gradient(180deg, #3f6186 0%, #2a4563 100%);
-  color: #ebf5ff;
-  padding: 0.4rem 0.6rem;
-  cursor: pointer;
-}
-
-.battle-audio-controls label {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.4rem;
-  font-size: 0.84rem;
-}
-
-.battle-audio-controls input[type='range'] {
-  width: 110px;
 }
 
 .battle-connection {
@@ -558,26 +524,9 @@
 
   .battle-notification-ticker {
     top: 0.55rem;
-    right: 0.55rem;
+    left: 0.55rem;
+    right: auto;
     width: min(320px, calc(100vw - 1.1rem));
     padding: 0.52rem 0.62rem;
-  }
-
-  .battle-audio-controls {
-    top: auto;
-    left: 0.55rem;
-    bottom: 0.55rem;
-    flex-direction: column;
-    align-items: stretch;
-    gap: 0.35rem;
-    width: min(230px, calc(100vw - 1.1rem));
-  }
-
-  .battle-audio-controls label {
-    justify-content: space-between;
-  }
-
-  .battle-audio-controls input[type='range'] {
-    width: 120px;
   }
 }

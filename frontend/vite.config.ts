@@ -9,6 +9,18 @@ export default defineConfig({
   ],
   server: {
     proxy: {
+      '/ws/battles': {
+        target: 'ws://localhost:3001',
+        changeOrigin: true,
+        secure: false,
+        ws: true,
+      },
+      '/ws': {
+        target: 'ws://localhost:8080',
+        changeOrigin: true,
+        secure: false,
+        ws: true,
+      },
       '/api': {
         target: 'http://localhost:3001',
         changeOrigin: true,

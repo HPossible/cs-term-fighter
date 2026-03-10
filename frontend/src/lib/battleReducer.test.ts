@@ -39,6 +39,19 @@ describe('battleReducer', () => {
     assert.equal(next.battle?.battleId, 'b1')
   })
 
+  it('ignores stale snapshot versions for the same battle', () => {
+    const v2 = battleReducer(initialBattleViewState, {
+      type: 'SNAPSHOT_RECEIVED',
+      battle: { ...sampleBattle, version: 2 },
+    })
+    const stale = battleReducer(v2, {
+      type: 'SNAPSHOT_RECEIVED',
+      battle: { ...sampleBattle, version: 1 },
+    })
+
+    assert.equal(stale.battle?.version, 2)
+  })
+
   it('resolves sides from perspective user id', () => {
     const fromA = resolveBattleSides(sampleBattle, 'p1')
     assert.equal(fromA.me?.playerId, 'p1')
