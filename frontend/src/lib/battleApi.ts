@@ -1,10 +1,34 @@
 import type { BattleState, CreateBattleResponse } from '../types/battle.js'
+import { resolveTermImageUrl } from './termImage.js'
+import type { OwnedTermInventoryEntry } from '../types/inventory.js'
 
 const API_BASE =
   ((import.meta as ImportMeta & { env?: Record<string, string | undefined> }).env?.VITE_API_BASE_URL as string | undefined)
   ?? 'http://localhost:3001'
 
 type JsonObject = Record<string, unknown>
+
+type InventoryMove = {
+  name: string
+}
+
+type InventoryTermResponse = {
+  ownedTermId: string
+  name: string
+  nickname?: string
+  termKey: string
+  rarity: 'COMMON' | 'RARE' | 'LEGENDARY' | string
+  level: number
+  xp: number
+  hp: number
+  maxHp: number
+  power: number
+  moves?: InventoryMove[]
+}
+
+type InventoryResponse = {
+  terms?: InventoryTermResponse[]
+}
 
 export type DevBattleUser = {
   userId: string
@@ -101,4 +125,29 @@ export function logoutAuth(): Promise<{ status: string }> {
     method: 'POST',
     body: JSON.stringify({}),
   })
+}
+
+export function getInventory(): Promise<OwnedTermInventoryEntry[]> {
+  return request<InventoryResponse>('/api/inventory').then((payload) =>
+    Array.isArray(payload.terms)
+      ? payload.terms.map((term) => ({
+          id: term.ownedTermId,
+          userId: '',
+          termDefinitionId: '',
+          termKey: term.termKey ?? '',
+          name: term.name,
+          rarity: (term.rarity === 'COMMON' || term.rarity === 'RARE' || term.rarity === 'LEGENDARY'
+            ? term.rarity
+            : 'COMMON'),
+          nickname: term.nickname?.trim() ? term.nickname : undefined,
+          level: term.level,
+          xp: term.xp,
+          currentHp: term.hp,
+          maxHp: term.maxHp,
+          power: term.power,
+          moves: Array.isArray(term.moves) ? term.moves.map((move) => move.name) : [],
+          iconPath: resolveTermImageUrl(undefined, term.termKey, term.name),
+        }))
+      : [],
+  )
 }
