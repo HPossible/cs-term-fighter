@@ -28,13 +28,13 @@ const (
 	TileWall       TileKind = iota // blocked
 	TilePath                       // walkable
 	TileGrass                      // walkable + random encounter
-	TileWater                      // blocked (unless Surf is added later)
+	TileWater                      // walkable
 	TileHouseFloor                 // walkable
 	TileDoor                       // walkable + warp trigger
 )
 
 func (k TileKind) IsWalkable() bool {
-	return k != TileWall && k != TileWater
+	return k != TileWall
 }
 
 func tileKindFromASCII(ch byte) (TileKind, error) {
