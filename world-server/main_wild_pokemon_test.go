@@ -35,6 +35,9 @@ func TestWorldHub_SeedsWildPokemonUpToCap(t *testing.T) {
 		if pokemon.Species != "Pikachu" {
 			t.Fatalf("unexpected species %q", pokemon.Species)
 		}
+		if pokemon.Level < 1 || pokemon.Level > 4 {
+			t.Fatalf("pokemon level out of range: %d", pokemon.Level)
+		}
 		if !world.Grid().IsWalkable(pokemon.Tile) {
 			t.Fatalf("pokemon spawned on non-walkable tile: %+v", pokemon.Tile)
 		}

@@ -18,10 +18,10 @@ func (fakeInventoryStore) ListOwnedTerms(_ context.Context, _ string) ([]battle.
 	return []battle.BattleTermState{}, nil
 }
 
-func (fakeService) CreateBattle(_ context.Context, _, _ string) (*battle.BattleState, error) {
+func (fakeService) CreateBattle(_ context.Context, _, _ string, _ []string, _ []string) (*battle.BattleState, error) {
 	return &battle.BattleState{BattleID: "b1", Status: battle.BattleStatusOngoing}, nil
 }
-func (fakeService) CreateWildBattle(_ context.Context, _ string, _ battle.WildEncounter) (*battle.BattleState, error) {
+func (fakeService) CreateWildBattle(_ context.Context, _ string, _ battle.WildEncounter, _ []string) (*battle.BattleState, error) {
 	return &battle.BattleState{BattleID: "bw1", Status: battle.BattleStatusOngoing}, nil
 }
 func (fakeService) ListDevBattleUsers(_ context.Context, _ int) ([]battle.BattleReadyUser, error) {

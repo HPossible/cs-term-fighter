@@ -132,7 +132,7 @@ export function PlayerInfoPanel({
       {nearbyEncounter ? (
         <>
           <p>
-            Nearby wild term: <strong>{nearbyEncounter.species}</strong>
+            Nearby wild term: <strong>{nearbyEncounter.species}</strong> (Lv {nearbyEncounter.level})
           </p>
           <button
             className="player-battle-button"

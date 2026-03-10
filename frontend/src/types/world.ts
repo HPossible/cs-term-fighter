@@ -31,5 +31,6 @@ export type WorldPlayer = {
 export type WorldEncounter = {
   id: string
   species: string
+  level: number
   tile: GridPosition
 }

@@ -63,17 +63,17 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   return response.json() as Promise<T>
 }
 
-export function createDevBattle(playerAId: string, playerBId: string): Promise<CreateBattleResponse> {
+export function createDevBattle(playerAId: string, playerBId: string, playerATermIds: string[] = [], playerBTermIds: string[] = []): Promise<CreateBattleResponse> {
   return request('/api/dev/battles', {
     method: 'POST',
-    body: JSON.stringify({ playerAId, playerBId }),
+    body: JSON.stringify({ playerAId, playerBId, playerATermIds, playerBTermIds }),
   })
 }
 
-export function createDevWildBattle(encounterId: string, species: string): Promise<CreateBattleResponse> {
+export function createDevWildBattle(encounterId: string, species: string, level: number, selectedTermIds: string[] = []): Promise<CreateBattleResponse> {
   return request('/api/dev/wild-battles', {
     method: 'POST',
-    body: JSON.stringify({ encounterId, species }),
+    body: JSON.stringify({ encounterId, species, level, selectedTermIds }),
   })
 }
 

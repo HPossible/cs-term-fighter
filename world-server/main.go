@@ -136,6 +136,7 @@ type wsClientMessage struct {
 	Type           string          `json:"type"`
 	Input          *wsInputPayload `json:"input,omitempty"`
 	TargetPlayerID string          `json:"targetPlayerId,omitempty"`
+	SelectedTermIDs []string       `json:"selectedTermIds,omitempty"`
 	InviteID       string          `json:"inviteId,omitempty"`
 	Accept         *bool           `json:"accept,omitempty"`
 }
@@ -182,6 +183,7 @@ type wsMapState struct {
 type wsWildPokemon struct {
 	ID      string          `json:"id"`
 	Species string          `json:"species"`
+	Level   int             `json:"level"`
 	Tile    gamemap.TilePos `json:"tile"`
 }
 
@@ -591,6 +593,7 @@ func (h *worldHub) spawnOneWildPokemonLocked(snapshot gamemap.WorldSnapshot) boo
 	h.wildPokemons[pokemonID] = wsWildPokemon{
 		ID:      pokemonID,
 		Species: species,
+		Level:   h.rng.Intn(4) + 1,
 		Tile:    tile,
 	}
 	return true
@@ -901,8 +904,9 @@ func makeWSHandler(hub *worldHub) http.HandlerFunc {
 				}
 			case "battle_invite_request":
 				hub.battleInvite <- battleInviteRequestCommand{
-					client:         client,
-					targetPlayerID: msg.TargetPlayerID,
+					client:          client,
+					targetPlayerID:  msg.TargetPlayerID,
+					selectedTermIDs: msg.SelectedTermIDs,
 				}
 			case "battle_invite_response":
 				if msg.Accept == nil {
@@ -913,9 +917,10 @@ func makeWSHandler(hub *worldHub) http.HandlerFunc {
 					continue
 				}
 				hub.battleInviteAnswer <- battleInviteResponseCommand{
-					client:   client,
-					inviteID: msg.InviteID,
-					accept:   *msg.Accept,
+					client:          client,
+					inviteID:        msg.InviteID,
+					accept:          *msg.Accept,
+					selectedTermIDs: msg.SelectedTermIDs,
 				}
 			case "disconnect":
 				hub.disconnect <- disconnectCommand{client: client}

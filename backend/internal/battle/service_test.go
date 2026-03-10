@@ -50,7 +50,7 @@ type fakeRosterStore struct {
 	sides map[string]BattleSideState
 }
 
-func (f *fakeRosterStore) LoadBattleSide(_ context.Context, userID string, _ int) (BattleSideState, error) {
+func (f *fakeRosterStore) LoadBattleSide(_ context.Context, userID string, _ int, _ []string) (BattleSideState, error) {
 	s, ok := f.sides[userID]
 	if !ok {
 		return BattleSideState{}, NewError(http.StatusNotFound, "missing user")
@@ -135,7 +135,7 @@ func TestServiceCreateBattleAndTurnSwitch(t *testing.T) {
 		EloKFactor:    32,
 	})
 
-	created, err := service.CreateBattle(context.Background(), "p1", "p2")
+	created, err := service.CreateBattle(context.Background(), "p1", "p2", nil, nil)
 	if err != nil {
 		t.Fatalf("create battle failed: %v", err)
 	}
@@ -169,7 +169,7 @@ func TestServiceForfeitCompletesBattle(t *testing.T) {
 		EloKFactor:    32,
 	})
 
-	created, err := service.CreateBattle(context.Background(), "p1", "p2")
+	created, err := service.CreateBattle(context.Background(), "p1", "p2", nil, nil)
 	if err != nil {
 		t.Fatalf("create battle failed: %v", err)
 	}
@@ -214,7 +214,8 @@ func TestServiceCreateWildBattleAndAutoTurn(t *testing.T) {
 	created, err := service.CreateWildBattle(context.Background(), "p1", WildEncounter{
 		ID:      "enc-1",
 		Species: "python",
-	})
+		Level:   2,
+	}, nil)
 	if err != nil {
 		t.Fatalf("create wild battle failed: %v", err)
 	}
@@ -231,6 +232,34 @@ func TestServiceCreateWildBattleAndAutoTurn(t *testing.T) {
 	}
 	if updated.TurnPlayerID != "p1" {
 		t.Fatalf("expected wild auto-turn to resolve back to p1, got %s", updated.TurnPlayerID)
+	}
+}
+
+func TestServiceCreateWildBattleRejectsInvalidLevel(t *testing.T) {
+	battleStore := &fakeBattleStore{}
+	presenceStore := &fakePresenceStore{status: map[string]string{}}
+	service := NewService(ServiceConfig{
+		BattleStore:   battleStore,
+		PresenceStore: presenceStore,
+		RosterStore: &fakeRosterStore{sides: map[string]BattleSideState{
+			"p1": testSide("p1", "A"),
+		}},
+		CompleteStore: &fakeCompletionStore{},
+		RosterSize:    1,
+		EloKFactor:    32,
+	})
+
+	_, err := service.CreateWildBattle(context.Background(), "p1", WildEncounter{
+		ID:      "enc-bad",
+		Species: "python",
+		Level:   9,
+	}, nil)
+	if err == nil {
+		t.Fatal("expected invalid wild level to fail")
+	}
+	domainErr, ok := AsDomainError(err)
+	if !ok || domainErr.Code != http.StatusBadRequest {
+		t.Fatalf("expected bad request for invalid wild level, got %v", err)
 	}
 }
 
@@ -251,7 +280,8 @@ func TestServiceCreateWildBattle_NormalizesCppTermKey(t *testing.T) {
 	created, err := service.CreateWildBattle(context.Background(), "p1", WildEncounter{
 		ID:      "enc-cpp",
 		Species: "C++",
-	})
+		Level:   3,
+	}, nil)
 	if err != nil {
 		t.Fatalf("create wild battle failed: %v", err)
 	}
@@ -278,7 +308,7 @@ func TestServiceSelectActiveTerm_VoluntarySwitchPassesTurn(t *testing.T) {
 		EloKFactor:    32,
 	})
 
-	created, err := service.CreateBattle(context.Background(), "p1", "p2")
+	created, err := service.CreateBattle(context.Background(), "p1", "p2", nil, nil)
 	if err != nil {
 		t.Fatalf("create battle failed: %v", err)
 	}
@@ -313,7 +343,7 @@ func TestServiceSelectActiveTerm_VoluntarySwitchOutOfTurnRejected(t *testing.T) 
 		EloKFactor:    32,
 	})
 
-	created, err := service.CreateBattle(context.Background(), "p1", "p2")
+	created, err := service.CreateBattle(context.Background(), "p1", "p2", nil, nil)
 	if err != nil {
 		t.Fatalf("create battle failed: %v", err)
 	}
@@ -346,7 +376,8 @@ func TestServiceForfeitWildBattleReturnsPlayerOnline(t *testing.T) {
 	created, err := service.CreateWildBattle(context.Background(), "p1", WildEncounter{
 		ID:      "enc-2",
 		Species: "python",
-	})
+		Level:   2,
+	}, nil)
 	if err != nil {
 		t.Fatalf("create wild battle failed: %v", err)
 	}

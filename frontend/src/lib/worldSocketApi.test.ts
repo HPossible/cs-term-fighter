@@ -50,4 +50,19 @@ describe('worldSocketApi invite decoding', () => {
       reason: 'something went wrong',
     })
   })
+
+  it('decodes encounter level from connected payload', () => {
+    const decoded = decodeWorldSocketEventForTest({
+      type: 'connected',
+      worldId: 'world-1',
+      pokemons: [{ id: 'wild-1', species: 'python', level: 4, tile: { X: 3, Y: 7 } }],
+    })
+
+    assert.deepEqual(decoded, {
+      type: 'connected',
+      worldId: 'world-1',
+      map: undefined,
+      pokemons: [{ id: 'wild-1', species: 'python', level: 4, tile: { x: 3, y: 7 } }],
+    })
+  })
 })
