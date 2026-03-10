@@ -78,7 +78,7 @@ func main() {
 	})
 
 	battleHandlers := handlers.NewBattleHandlers(battleService, termRepo, cfg.BattleDevMode)
-	authHandlers := handlers.NewAuthHandlers(sessionRepo)
+	authHandlers := handlers.NewAuthHandlers(sessionRepo, presenceRepo)
 	wsHandler := realtime.NewBattleWSHandler(battleService, hub)
 	googleAuthHandlers := auth.NewHandlers(userRepo, sessionRepo, time.Duration(cfg.SessionTTLHours)*time.Hour)
 

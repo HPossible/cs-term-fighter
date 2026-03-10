@@ -64,6 +64,7 @@ function mapCharToTileType(ch: string, x: number, y: number): TerrainTile['type'
 
 const DEFAULT_ELO = 1200
 const DEFAULT_AVATAR = '/avatars/placeholder.png'
+const BATTLE_ROUTE_FALLBACK_MS = 300
 type PresenceState = 'connecting' | 'connected' | 'closed'
 const UUID_LIKE_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
@@ -106,6 +107,44 @@ export function WorldPage() {
   const acceptedBattleTransitionRef = useRef<string | null>(null)
   const worldApiRef = useRef<WorldSocketApi | null>(null)
   const selfPlayerIdRef = useRef<string | null>(null)
+  const battleRouteFallbackTimerRef = useRef<number | null>(null)
+
+  const navigateToBattleRoute = useCallback(
+    (battleId: string, transitionToken: string | null = null) => {
+      const safeBattleId = battleId.trim()
+      if (safeBattleId.length === 0) {
+        throw new Error('Battle creation returned an empty battle id.')
+      }
+
+      const targetPath = `/battle/${encodeURIComponent(safeBattleId)}`
+      if (transitionToken) {
+        navigate(targetPath, {
+          state: { transitionToken },
+        })
+      } else {
+        navigate(targetPath)
+      }
+
+      if (battleRouteFallbackTimerRef.current != null) {
+        window.clearTimeout(battleRouteFallbackTimerRef.current)
+      }
+      battleRouteFallbackTimerRef.current = window.setTimeout(() => {
+        battleRouteFallbackTimerRef.current = null
+        if (window.location.pathname === '/world') {
+          window.location.assign(targetPath)
+        }
+      }, BATTLE_ROUTE_FALLBACK_MS)
+    },
+    [navigate],
+  )
+
+  useEffect(() => {
+    return () => {
+      if (battleRouteFallbackTimerRef.current != null) {
+        window.clearTimeout(battleRouteFallbackTimerRef.current)
+      }
+    }
+  }, [])
 
   const transitionToAcceptedBattle = useCallback(
     async (battleId: string) => {
@@ -123,13 +162,7 @@ export function WorldPage() {
           token = null
         }
 
-        if (token) {
-          navigate(`/battle/${battleId}`, {
-            state: { transitionToken: token },
-          })
-        } else {
-          navigate(`/battle/${battleId}`)
-        }
+        navigateToBattleRoute(battleId, token)
       } catch (error) {
         if (token) {
           abortTransition(token)
@@ -141,7 +174,7 @@ export function WorldPage() {
         }
       }
     },
-    [abortTransition, beginCover, navigate],
+    [abortTransition, beginCover, navigateToBattleRoute],
   )
 
   const { muted: musicMuted, volume: musicVolume, setMuted: setMusicMuted, setVolume: setMusicVolume } = useAudioSettings()
@@ -541,9 +574,7 @@ export function WorldPage() {
         nearbyEncounter.level,
         selectedBattleTermIDs,
       )
-      navigate(`/battle/${result.battleId}`, {
-        state: { transitionToken: token },
-      })
+      navigateToBattleRoute(result.battleId, token)
     } catch (error) {
       if (token) {
         abortTransition(token)

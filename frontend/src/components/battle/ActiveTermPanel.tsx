@@ -12,7 +12,11 @@ function hpPercent(term: BattleTermState): number {
   if (term.maxHp <= 0) {
     return 0
   }
-  return Math.max(0, Math.min(100, Math.round((term.hp / term.maxHp) * 100)))
+  return Math.max(0, Math.min(100, (term.hp / term.maxHp) * 100))
+}
+
+function displayHp(value: number): number {
+  return Math.max(0, Math.round(value))
 }
 
 const PLACEHOLDER_IMAGE = fallbackTermImageUrl()
@@ -54,7 +58,7 @@ export function ActiveTermPanel({ label, side, activeTerm, emptyMessage }: Activ
                 </div>
               </div>
               <p>
-                HP: {activeTerm.hp}/{activeTerm.maxHp}
+                HP: {displayHp(activeTerm.hp)}/{activeTerm.maxHp}
               </p>
               <div className="battle-hp-bar">
                 <div style={{ width: `${hpPercent(activeTerm)}%` }} />
