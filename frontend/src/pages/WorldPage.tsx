@@ -56,12 +56,14 @@ type OutgoingBattleInvite = {
   expiresAt?: string
 }
 
-function mapCharToTileType(ch: string): TerrainTile['type'] {
-  if (ch === '#') return 'tree'
+function mapCharToTileType(ch: string, x: number, y: number): TerrainTile['type'] {
+  if (ch === '#') {
+    return (x * 13 + y * 7) % 5 === 0 ? 'rock' : 'tree'
+  }
   if (ch === '~') return 'water'
   if (ch === '.') return 'path'
   if (ch === 'G') return 'tall_grass'
-  if (ch === 'H') return 'path'
+  if (ch === 'H') return 'bridge'
   if (ch === 'D') return 'path'
   if (ch === 'S') return 'path'
   return 'grass'
@@ -287,7 +289,7 @@ export function WorldPage() {
         const row = worldMap.rows[y] ?? ''
         for (let x = 0; x < worldMap.width; x += 1) {
           const ch = x < row.length ? row[x] : '#'
-          tiles.push({ x, y, type: mapCharToTileType(ch) })
+          tiles.push({ x, y, type: mapCharToTileType(ch, x, y) })
         }
       }
       return tiles
@@ -377,6 +379,25 @@ export function WorldPage() {
     selfPlayerIdRef.current = selfPlayerId
   }, [selfPlayerId])
 
+  useEffect(() => {
+    let cancelled = false
+    setDevBattleUsersError(null)
+    getDevBattleUsers()
+      .then((users) => {
+        if (cancelled) return
+        setDevBattleUsers(users)
+      })
+      .catch((error) => {
+        if (cancelled) return
+        setDevBattleUsers([])
+        setDevBattleUsersError(error instanceof Error ? error.message : 'Failed to load battle users')
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [])
+
+  // backend/world socket (main)
   useEffect(() => {
     let cancelled = false
     setDevBattleUsersError(null)

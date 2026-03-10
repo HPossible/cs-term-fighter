@@ -9,7 +9,6 @@ import {
   generateTerrain,
   getStepDurationMs,
   isWalkable,
-  WATER_STEP_DURATION_MS,
 } from './worldLogic.js'
 
 const WORLD: WorldConfig = { width: 40, height: 24, tileSize: 28 }
@@ -27,8 +26,8 @@ describe('worldLogic', () => {
     assert.equal(isWalkable('rock'), false)
   })
 
-  it('uses slower movement duration in water', () => {
-    assert.equal(getStepDurationMs('water'), WATER_STEP_DURATION_MS)
+  it('uses uniform movement duration across terrain types', () => {
+    assert.equal(getStepDurationMs('water'), DEFAULT_STEP_DURATION_MS)
     assert.equal(getStepDurationMs('path'), DEFAULT_STEP_DURATION_MS)
     assert.equal(getStepDurationMs('tall_grass'), DEFAULT_STEP_DURATION_MS)
   })

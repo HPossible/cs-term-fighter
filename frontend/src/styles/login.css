@@ -1,0 +1,71 @@
+:root {
+  --pixel-ink: #2f2a1f;
+  --pixel-paper: #f5edc8;
+  --pixel-paper-deep: #e5d89f;
+  --pixel-paper-light: #fcf6dc;
+  --pixel-paper-cell: #ddcf98;
+  --pixel-blue: #76b9e5;
+  --pixel-blue-dark: #3f6b8c;
+  --panel-shadow: rgba(58, 42, 23, 0.35);
+}
+
+.login-bg {
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.28), transparent 28%),
+    radial-gradient(640px 260px at 8% -2%, rgba(246, 232, 170, 0.6), transparent 72%),
+    radial-gradient(700px 300px at 95% 108%, rgba(119, 194, 146, 0.36), transparent 74%),
+    repeating-linear-gradient(
+      0deg,
+      rgba(255, 255, 255, 0.06) 0,
+      rgba(255, 255, 255, 0.06) 4px,
+      rgba(0, 0, 0, 0.04) 4px,
+      rgba(0, 0, 0, 0.04) 8px
+    ),
+    #b7df9b;
+}
+
+.pixel-font {
+  font-family: 'Press Start 2P', 'VT323', 'Lucida Console', monospace;
+}
+
+.login-shell {
+  border: 4px solid var(--pixel-ink);
+  background: linear-gradient(180deg, var(--pixel-paper), var(--pixel-paper-deep));
+  box-shadow: 0 4px 0 #6f5a3d, 0 9px 0 var(--panel-shadow);
+}
+
+.pixel-panel {
+  border: 4px solid var(--pixel-ink);
+  background:
+    repeating-linear-gradient(
+      90deg,
+      rgba(255, 255, 255, 0.12) 0,
+      rgba(255, 255, 255, 0.12) 3px,
+      rgba(0, 0, 0, 0.02) 3px,
+      rgba(0, 0, 0, 0.02) 6px
+    ),
+    linear-gradient(180deg, #f8efcc, #eadba5);
+  color: #2d261a;
+  box-shadow: 0 4px 0 #6f5a3d, 0 9px 0 var(--panel-shadow);
+}
+
+.pixel-tile {
+  border: 3px solid #3d3425;
+  background: linear-gradient(180deg, var(--pixel-paper-light), var(--pixel-paper-cell));
+}
+
+.pixel-img {
+  image-rendering: pixelated;
+}
+
+.pixel-button {
+  border: 4px solid var(--pixel-ink);
+  background: var(--pixel-blue);
+  color: #1f1a12;
+  box-shadow: 0 4px 0 var(--pixel-blue-dark);
+}
+
+.pixel-button:hover {
+  transform: translateY(1px);
+  box-shadow: 0 3px 0 var(--pixel-blue-dark);
+}
