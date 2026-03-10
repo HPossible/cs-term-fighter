@@ -9,6 +9,7 @@ import { useAuth } from '../lib/authHooks'
 import { createDevWildBattle, getDevBattleUsers,  getInventory, type DevBattleUser } from '../lib/battleApi'
 import { readTransitionToken, usePageTransition } from '../lib/pageTransitionHooks'
 import { generateTerrain } from '../lib/worldLogic'
+import { resolveTermImageUrl } from '../lib/termImage'
 import {
   WorldSocketApi,
   defaultWorldSocketURL,
@@ -271,7 +272,12 @@ export function WorldPage() {
     getInventory()
       .then((terms) => {
         if (!cancelled) {
-          setOwnedTerms(terms)
+          setOwnedTerms(
+            terms.map((term) => ({
+              ...term,
+              iconPath: resolveTermImageUrl(term.iconPath, term.termKey, term.name),
+            })),
+          )
         }
       })
       .catch((error) => {

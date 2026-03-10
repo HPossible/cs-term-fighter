@@ -1,5 +1,4 @@
 import type { BattleState, CreateBattleResponse } from '../types/battle.js'
-import { resolveTermImageUrl } from './termImage.js'
 import type { OwnedTermInventoryEntry } from '../types/inventory.js'
 
 const API_BASE =
@@ -146,7 +145,7 @@ export function getInventory(): Promise<OwnedTermInventoryEntry[]> {
           maxHp: term.maxHp,
           power: term.power,
           moves: Array.isArray(term.moves) ? term.moves.map((move) => move.name) : [],
-          iconPath: resolveTermImageUrl(undefined, term.termKey, term.name),
+          iconPath: '',
         }))
       : [],
   )
