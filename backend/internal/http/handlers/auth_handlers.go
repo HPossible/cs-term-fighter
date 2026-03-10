@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"context"
+	"log"
 	"net/http"
 	"os"
 
@@ -13,12 +14,22 @@ type SessionDeleteStore interface {
 	Delete(ctx context.Context, token string) error
 }
 
-type AuthHandlers struct {
-	sessionStore SessionDeleteStore
+type PresenceStatusStore interface {
+	SetStatus(ctx context.Context, userID string, status string) error
 }
 
-func NewAuthHandlers(sessionStore SessionDeleteStore) *AuthHandlers {
-	return &AuthHandlers{sessionStore: sessionStore}
+const presenceStatusOnline = "ONLINE"
+
+type AuthHandlers struct {
+	sessionStore  SessionDeleteStore
+	presenceStore PresenceStatusStore
+}
+
+func NewAuthHandlers(sessionStore SessionDeleteStore, presenceStore PresenceStatusStore) *AuthHandlers {
+	return &AuthHandlers{
+		sessionStore:  sessionStore,
+		presenceStore: presenceStore,
+	}
 }
 
 func (h *AuthHandlers) HandleMe(w http.ResponseWriter, r *http.Request) {
@@ -26,6 +37,12 @@ func (h *AuthHandlers) HandleMe(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeError(w, http.StatusUnauthorized, "authentication required")
 		return
+	}
+
+	if h.presenceStore != nil {
+		if err := h.presenceStore.SetStatus(r.Context(), user.UserID, presenceStatusOnline); err != nil {
+			log.Printf("auth me presence reset failed for user %s: %v", user.UserID, err)
+		}
 	}
 
 	writeJSON(w, http.StatusOK, map[string]string{

@@ -1,0 +1,17 @@
+# VCS and editor noise
+.git
+.gitignore
+.DS_Store
+
+# Local caches/build artifacts
+**/node_modules
+**/dist
+**/.test-dist
+**/.npm-cache
+
+# Project docs/assets not needed for container builds
+*.pdf
+plan.pdf
+
+# Keep compose/runtime files available from context root
+# (do not ignore backend/, world-server/, assets/, go.mod, go.sum)
