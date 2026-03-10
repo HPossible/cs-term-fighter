@@ -1,7 +1,9 @@
 package main
 
 import (
+	"encoding/json"
 	"math/rand"
+	"strings"
 	"testing"
 	"time"
 
@@ -43,7 +45,7 @@ func TestWorldHub_SeedsWildPokemonUpToCap(t *testing.T) {
 	}
 }
 
-func TestWorldHub_WildCaptureSchedulesRespawn(t *testing.T) {
+func TestWorldHub_BlocksMoveIntoWildPokemonTile(t *testing.T) {
 	wildPokemonSeq.Store(0)
 
 	world, err := gamemap.NewAuthoritativeWorld("wild-capture", 3, 1, 1, true, gamemap.AuthoritativeWorldConfig{})
@@ -51,15 +53,9 @@ func TestWorldHub_WildCaptureSchedulesRespawn(t *testing.T) {
 		t.Fatalf("create world: %v", err)
 	}
 
-	fixedNow := time.Date(2026, time.January, 2, 15, 4, 5, 0, time.UTC)
-
 	hub := newWorldHubWithConfig("wild-capture", world, buildWSMapState(world.Grid()), 100*time.Millisecond, worldHubConfig{
-		maxWildPokemon: 1,
-		wildSpecies:    []string{"Pikachu"},
-		wildRespawnMin: 45 * time.Second,
-		wildRespawnMax: 45 * time.Second,
+		maxWildPokemon: 0,
 		rng:            rand.New(rand.NewSource(7)),
-		now:            func() time.Time { return fixedNow },
 	})
 
 	hub.wildPokemons = map[string]wsWildPokemon{
@@ -78,37 +74,134 @@ func TestWorldHub_WildCaptureSchedulesRespawn(t *testing.T) {
 	if err := world.SetPlayerInput("player-1", gamemap.InRight); err != nil {
 		t.Fatalf("set input: %v", err)
 	}
-	res := world.Tick(0.1)
+	res := hub.tickWorldLocked()
 
-	hub.handleWildPokemonEncounters(res.Updates, fixedNow)
-
-	if len(hub.wildPokemons) != 0 {
-		t.Fatalf("expected captured pokemon to be removed, active=%d", len(hub.wildPokemons))
+	if len(res.Updates) != 1 {
+		t.Fatalf("expected one player update, got %d", len(res.Updates))
 	}
-	if len(hub.wildRespawnDue) != 1 {
-		t.Fatalf("expected one scheduled respawn, got %d", len(hub.wildRespawnDue))
+	update := res.Updates[0]
+	if update.Tile != (gamemap.TilePos{X: 0, Y: 0}) {
+		t.Fatalf("expected blocked player to remain at spawn, got %+v", update.Tile)
 	}
-	wantDue := fixedNow.Add(45 * time.Second)
-	if !hub.wildRespawnDue[0].Equal(wantDue) {
-		t.Fatalf("unexpected respawn due time: got %s want %s", hub.wildRespawnDue[0], wantDue)
+	if update.EnteredNewTile {
+		t.Fatal("expected move into pokemon tile to be blocked")
 	}
-
-	hub.processDueWildRespawns(res.Snapshot, fixedNow.Add(44*time.Second))
-	if len(hub.wildPokemons) != 0 {
-		t.Fatalf("wild pokemon should not respawn before due time")
-	}
-
-	hub.processDueWildRespawns(res.Snapshot, fixedNow.Add(45*time.Second))
 	if len(hub.wildPokemons) != 1 {
-		t.Fatalf("expected exactly one respawned pokemon, got %d", len(hub.wildPokemons))
+		t.Fatalf("expected pokemon to remain on map, active=%d", len(hub.wildPokemons))
 	}
 
-	for _, pokemon := range hub.wildPokemons {
-		if pokemon.Tile == (gamemap.TilePos{X: 1, Y: 0}) {
-			t.Fatalf("respawned pokemon should not overlap player tile: %+v", pokemon.Tile)
+	player, ok := world.GetPlayer("player-1")
+	if !ok {
+		t.Fatal("expected player to remain registered")
+	}
+	if player.Tile != (gamemap.TilePos{X: 0, Y: 0}) {
+		t.Fatalf("expected player tile to stay unchanged, got %+v", player.Tile)
+	}
+	if player.Input != gamemap.InRight {
+		t.Fatalf("expected held input to be restored after blocked tick, got %d", player.Input)
+	}
+}
+
+func TestWorldHub_HandleRegisterRejectsWildPokemonSpawnTile(t *testing.T) {
+	world, err := gamemap.NewAuthoritativeWorld("wild-register-fixed", 2, 1, 1, true, gamemap.AuthoritativeWorldConfig{})
+	if err != nil {
+		t.Fatalf("create world: %v", err)
+	}
+
+	hub := newWorldHubWithConfig("wild-register-fixed", world, buildWSMapState(world.Grid()), 100*time.Millisecond, worldHubConfig{
+		maxWildPokemon: 0,
+		rng:            rand.New(rand.NewSource(11)),
+	})
+	hub.wildPokemons = map[string]wsWildPokemon{
+		"wild-fixed": {
+			ID:      "wild-fixed",
+			Species: "Pikachu",
+			Tile:    gamemap.TilePos{X: 1, Y: 0},
+		},
+	}
+
+	client := &wsClient{send: make(chan []byte, 1)}
+	spawn := gamemap.TilePos{X: 1, Y: 0}
+
+	hub.handleRegister(registerCommand{
+		client:      client,
+		requestedID: "player-1",
+		tile:        &spawn,
+	})
+
+	select {
+	case payload := <-client.send:
+		var msg wsServerMessage
+		if err := json.Unmarshal(payload, &msg); err != nil {
+			t.Fatalf("decode server message: %v", err)
 		}
-		if !world.Grid().IsWalkable(pokemon.Tile) {
-			t.Fatalf("respawned pokemon on non-walkable tile: %+v", pokemon.Tile)
+		if msg.Type != "error" {
+			t.Fatalf("expected error response, got %q", msg.Type)
 		}
+		if !strings.Contains(msg.Error, "spawn tile occupied by pokemon") {
+			t.Fatalf("unexpected error message: %q", msg.Error)
+		}
+	default:
+		t.Fatal("expected error message for blocked spawn tile")
+	}
+
+	if client.playerID != "" {
+		t.Fatalf("client should not receive a player ID, got %q", client.playerID)
+	}
+	if _, ok := world.GetPlayer("player-1"); ok {
+		t.Fatal("player should not be added on top of a pokemon tile")
+	}
+}
+
+func TestWorldHub_HandleRegisterRandomSpawnAvoidsWildPokemonTile(t *testing.T) {
+	world, err := gamemap.NewAuthoritativeWorld("wild-register-random", 3, 1, 1, true, gamemap.AuthoritativeWorldConfig{})
+	if err != nil {
+		t.Fatalf("create world: %v", err)
+	}
+
+	hub := newWorldHubWithConfig("wild-register-random", world, buildWSMapState(world.Grid()), 100*time.Millisecond, worldHubConfig{
+		maxWildPokemon: 0,
+		rng:            rand.New(rand.NewSource(13)),
+	})
+	hub.wildPokemons = map[string]wsWildPokemon{
+		"wild-fixed": {
+			ID:      "wild-fixed",
+			Species: "Pikachu",
+			Tile:    gamemap.TilePos{X: 1, Y: 0},
+		},
+	}
+
+	client := &wsClient{send: make(chan []byte, 1)}
+
+	hub.handleRegister(registerCommand{
+		client:      client,
+		requestedID: "player-1",
+	})
+
+	select {
+	case payload := <-client.send:
+		var msg wsServerMessage
+		if err := json.Unmarshal(payload, &msg); err != nil {
+			t.Fatalf("decode server message: %v", err)
+		}
+		if msg.Type != "player_added" {
+			t.Fatalf("expected player_added response, got %q", msg.Type)
+		}
+		if msg.Player == nil {
+			t.Fatal("expected player payload for random spawn")
+		}
+		if msg.Player.Tile == (gamemap.TilePos{X: 1, Y: 0}) {
+			t.Fatalf("random spawn landed on pokemon tile: %+v", msg.Player.Tile)
+		}
+	default:
+		t.Fatal("expected player_added message for random spawn")
+	}
+
+	player, ok := world.GetPlayer("player-1")
+	if !ok {
+		t.Fatal("expected player to be added for random spawn")
+	}
+	if player.Tile == (gamemap.TilePos{X: 1, Y: 0}) {
+		t.Fatalf("registered player landed on pokemon tile: %+v", player.Tile)
 	}
 }
