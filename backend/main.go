@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"cs-term-fighter/backend/auth"
+	dbschema "cs-term-fighter/backend/db"
 	"encoding/json"
 	"fmt"
 	"log"
@@ -39,6 +40,9 @@ func main() {
 	defer db.Close()
 	if err := db.Ping(ctx); err != nil {
 		log.Fatalf("postgres ping failed: %v", err)
+	}
+	if err := dbschema.EnsureSchema(ctx, db); err != nil {
+		log.Fatalf("schema initialization failed: %v", err)
 	}
 
 	redisOpts, err := redis.ParseURL(cfg.RedisURL)
