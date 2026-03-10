@@ -26,8 +26,8 @@ func TestWorldHub_SeedsWildPokemonUpToCap(t *testing.T) {
 	})
 
 	pokemons := hub.snapshotWildPokemons()
-	if len(pokemons) != 5 {
-		t.Fatalf("expected 5 wild pokemon, got %d", len(pokemons))
+	if len(pokemons) != minimumWildPokemonActive {
+		t.Fatalf("expected %d wild pokemon, got %d", minimumWildPokemonActive, len(pokemons))
 	}
 
 	seenTiles := make(map[gamemap.TilePos]struct{}, len(pokemons))

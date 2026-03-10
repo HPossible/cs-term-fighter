@@ -240,6 +240,12 @@ export class WorldSocketApi {
     this.send({ type: 'battle_invite_response', inviteId: trimmed, accept, selectedTermIds })
   }
 
+  notifyWildBattleStarted(encounterId: string): void {
+    const trimmed = encounterId.trim()
+    if (!trimmed) return
+    this.send({ type: 'wild_battle_started', encounterId: trimmed })
+  }
+
   disconnect(): void {
     this.send({ type: 'disconnect' })
     if (this.socket) {

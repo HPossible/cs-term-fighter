@@ -574,6 +574,7 @@ export function WorldPage() {
         nearbyEncounter.level,
         selectedBattleTermIDs,
       )
+      worldApiRef.current?.notifyWildBattleStarted(nearbyEncounter.id)
       navigateToBattleRoute(result.battleId, token)
     } catch (error) {
       if (token) {

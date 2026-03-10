@@ -182,6 +182,39 @@ describe('battleNotification', () => {
     assert.equal(result.consumedSuppressedSelfActionCount, 1)
   })
 
+  it('avoids duplicate wild labels and shows move miss notifications', () => {
+    const battle = makeBattle([
+      {
+        type: 'MOVE_USED',
+        actorPlayerId: 'wild:enc-7',
+        message: 'Python used Slash',
+        turn: 1,
+        occurredAt: '2026-01-01T00:00:03Z',
+      },
+      {
+        type: 'MOVE_MISSED',
+        actorPlayerId: 'wild:enc-7',
+        message: 'Slash missed!',
+        turn: 1,
+        occurredAt: '2026-01-01T00:00:04Z',
+      },
+    ])
+    battle.playerB.playerId = 'wild:enc-7'
+    battle.playerB.username = 'Wild Python'
+
+    const result = collectEventNotifications({
+      battle,
+      currentUserId: 'p1',
+      cursor: {
+        battleId: battle.battleId,
+        nextEventIndex: 0,
+        joinAnnounced: true,
+      },
+    })
+
+    assert.deepEqual(result.notifications.map((item) => item.text), ['Wild Python used Slash!', 'Slash missed!'])
+  })
+
   it('clamps typing and hold durations', () => {
     assert.equal(typingDurationMs('x') >= 650, true)
     assert.equal(typingDurationMs('x'.repeat(300)) <= 3000, true)

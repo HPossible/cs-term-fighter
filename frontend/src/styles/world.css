@@ -370,6 +370,7 @@
 .term-stat-row {
   margin-top: 8px;
   display: flex;
+  flex-wrap: wrap;
   gap: 10px;
   color: #342b1d;
   font-size: 0.62rem;

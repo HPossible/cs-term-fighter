@@ -424,7 +424,7 @@ func (s *Service) applyMove(ctx context.Context, state *BattleState, actorID str
 
 	state.AppendEvent("MOVE_USED", actorID, fmt.Sprintf("%s used %s", attacker.Name, move.Name))
 	if !MoveHits(state.BattleID, state.Turn, actorID, move.MoveID, move.Accuracy) {
-		state.AppendEvent("MOVE_MISSED", actorID, fmt.Sprintf("%s missed", move.Name))
+		state.AppendEvent("MOVE_MISSED", actorID, fmt.Sprintf("%s missed!", move.Name))
 		state.Turn++
 		state.TurnPlayerID = defenderSide.PlayerID
 		state.AppendEvent("TURN_STARTED", state.TurnPlayerID, fmt.Sprintf("%s's turn", defenderSide.Username))
@@ -607,7 +607,7 @@ func (s *Service) maybeResolveWildTurn(ctx context.Context, state *BattleState) 
 
 	state.AppendEvent("MOVE_USED", attackerSide.PlayerID, fmt.Sprintf("%s used %s", attacker.Name, move.Name))
 	if !MoveHits(state.BattleID, state.Turn, attackerSide.PlayerID, move.MoveID, move.Accuracy) {
-		state.AppendEvent("MOVE_MISSED", attackerSide.PlayerID, fmt.Sprintf("%s missed", move.Name))
+		state.AppendEvent("MOVE_MISSED", attackerSide.PlayerID, fmt.Sprintf("%s missed!", move.Name))
 		state.Turn++
 		state.TurnPlayerID = defenderSide.PlayerID
 		state.AppendEvent("TURN_STARTED", state.TurnPlayerID, fmt.Sprintf("%s's turn", defenderSide.Username))
