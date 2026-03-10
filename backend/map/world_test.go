@@ -89,11 +89,11 @@ func TestAuthoritativeWorld_BlocksMoveIntoOccupiedTile(t *testing.T) {
 
 	bState, ok := w.GetPlayer("b")
 	require.True(t, ok)
-	assert.False(t, bState.LastBlockedByPeer)
-	assert.Equal(t, TilePos{X: 1, Y: 0}, bState.Tile)
+	assert.True(t, bState.LastBlockedByPeer)
+	assert.Equal(t, TilePos{X: 2, Y: 0}, bState.Tile)
 
 	snap := w.Snapshot()
-	require.Len(t, snap.Occupancy, 1)
+	require.Len(t, snap.Occupancy, 2)
 	assert.Equal(t, TilePos{X: 1, Y: 0}, snap.Occupancy[0].Tile)
 	assert.Equal(t, []string{"a"}, snap.Occupancy[0].PlayerIDs)
 	assert.Equal(t, TilePos{X: 2, Y: 0}, snap.Occupancy[1].Tile)
