@@ -4,18 +4,28 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"strings"
 	"time"
 
 	"cs-term-fighter/backend/internal/http/handlers"
+	"cs-term-fighter/backend/internal/http/middleware"
 	"cs-term-fighter/backend/internal/realtime"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/redis/go-redis/v9"
 )
 
-func NewRouter(battleHandlers *handlers.BattleHandlers, wsHandler *realtime.BattleWSHandler, db *pgxpool.Pool, redisClient *redis.Client) http.Handler {
+func NewRouter(
+	battleHandlers *handlers.BattleHandlers,
+	authHandlers *handlers.AuthHandlers,
+	wsHandler *realtime.BattleWSHandler,
+	db *pgxpool.Pool,
+	redisClient *redis.Client,
+	sessionStore middleware.SessionStore,
+	frontendOrigin string,
+) http.Handler {
 	mux := http.NewServeMux()
 
-	mux.HandleFunc("GET /", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]string{
 			"status":  "ok",
 			"message": "cstermfighter API",
@@ -44,20 +54,33 @@ func NewRouter(battleHandlers *handlers.BattleHandlers, wsHandler *realtime.Batt
 	})
 
 	mux.HandleFunc("POST /api/dev/battles", battleHandlers.HandleCreateDevBattle)
+	mux.HandleFunc("POST /api/dev/wild-battles", battleHandlers.HandleCreateDevWildBattle)
+	mux.HandleFunc("GET /api/dev/battle-users", battleHandlers.HandleListDevBattleUsers)
+	mux.HandleFunc("GET /api/auth/me", authHandlers.HandleMe)
+	mux.HandleFunc("POST /api/auth/logout", authHandlers.HandleLogout)
 	mux.HandleFunc("GET /api/battles/{battleId}", battleHandlers.HandleGetBattle)
 	mux.HandleFunc("POST /api/battles/{battleId}/actions", battleHandlers.HandleSubmitAction)
 	mux.HandleFunc("POST /api/battles/{battleId}/select-active-term", battleHandlers.HandleSelectActiveTerm)
 	mux.HandleFunc("POST /api/battles/{battleId}/forfeit", battleHandlers.HandleForfeit)
 	mux.HandleFunc("GET /ws/battles/{battleId}", wsHandler.Handle)
 
-	return withCORS(mux)
+	return withCORS(middleware.AttachSessionUser(sessionStore, mux), frontendOrigin)
 }
 
-func withCORS(next http.Handler) http.Handler {
+func withCORS(next http.Handler, frontendOrigin string) http.Handler {
+	originAllow := strings.TrimSpace(frontendOrigin)
+	if originAllow == "" {
+		originAllow = "http://localhost:5173"
+	}
+
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Access-Control-Allow-Origin", "*")
+		if requestOrigin := strings.TrimSpace(r.Header.Get("Origin")); requestOrigin != "" && requestOrigin == originAllow {
+			w.Header().Set("Access-Control-Allow-Origin", requestOrigin)
+			w.Header().Set("Access-Control-Allow-Credentials", "true")
+			w.Header().Set("Vary", "Origin")
+		}
 		w.Header().Set("Access-Control-Allow-Methods", "GET,POST,OPTIONS")
-		w.Header().Set("Access-Control-Allow-Headers", "Content-Type, X-User-Id")
+		w.Header().Set("Access-Control-Allow-Headers", "Content-Type")
 		if r.Method == http.MethodOptions {
 			w.WriteHeader(http.StatusNoContent)
 			return

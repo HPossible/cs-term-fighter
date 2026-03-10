@@ -2,6 +2,9 @@ package main
 
 import (
 	"context"
+	"cs-term-fighter/backend/auth"
+	dbschema "cs-term-fighter/backend/db"
+	"encoding/json"
 	"fmt"
 	"log"
 	"net/http"
@@ -38,6 +41,9 @@ func main() {
 	if err := db.Ping(ctx); err != nil {
 		log.Fatalf("postgres ping failed: %v", err)
 	}
+	if err := dbschema.EnsureSchema(ctx, db); err != nil {
+		log.Fatalf("schema initialization failed: %v", err)
+	}
 
 	redisOpts, err := redis.ParseURL(cfg.RedisURL)
 	if err != nil {
@@ -50,6 +56,7 @@ func main() {
 	}
 
 	battleRedisRepo := redisstore.NewBattleRepo(redisClient, battleStateTTL)
+	sessionRepo := redisstore.NewSessionRepo(redisClient)
 	presenceRepo := redisstore.NewPresenceRepo(redisClient, battlePresenceTTL)
 	userRepo := pgstore.NewUserRepo(db)
 	termRepo := pgstore.NewTermRepo(db)
@@ -67,12 +74,42 @@ func main() {
 	})
 
 	battleHandlers := handlers.NewBattleHandlers(battleService, cfg.BattleDevMode)
+	authHandlers := handlers.NewAuthHandlers(sessionRepo)
 	wsHandler := realtime.NewBattleWSHandler(battleService, hub)
+	googleAuthHandlers := auth.NewHandlers(userRepo, sessionRepo, time.Duration(cfg.SessionTTLHours)*time.Hour)
 
-	router := apihttp.NewRouter(battleHandlers, wsHandler, db, redisClient)
+	appRouter := apihttp.NewRouter(
+		battleHandlers,
+		authHandlers,
+		wsHandler,
+		db,
+		redisClient,
+		sessionRepo,
+		cfg.FrontendOrigin,
+	)
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /{$}", handleRoot)
+	mux.HandleFunc("GET /auth/google", googleAuthHandlers.HandleGoogleLogin)
+	mux.HandleFunc("GET /auth/google/callback", googleAuthHandlers.HandleGoogleCallback)
+	mux.Handle("/", appRouter)
+
 	addr := fmt.Sprintf(":%d", cfg.Port)
 	log.Printf("backend listening on %s", addr)
-	if err := http.ListenAndServe(addr, router); err != nil {
+	if err := http.ListenAndServe(addr, mux); err != nil {
 		log.Fatal(err)
 	}
+}
+
+func handleRoot(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]string{
+		"status":  "ok",
+		"message": "cstermfighter API",
+	})
+}
+
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	json.NewEncoder(w).Encode(v)
 }

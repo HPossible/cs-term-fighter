@@ -2,7 +2,7 @@
 
 Monorepo bootstrap for the CS Term Fighter stack:
 - `frontend/`: React + TypeScript (Vite)
-- `backend/`: Node.js + Fastify + PostgreSQL + Redis
+- `backend/`: Go API service + PostgreSQL + Redis
 - `world-server/`: Go WebSocket world service
 - `shared/`: shared cross-service types/interfaces
 - `k8s/`: future k3s manifests
@@ -49,6 +49,7 @@ docker compose up -d
 
 ```bash
 cp backend/.env.example backend/.env
+cp frontend/.env.example frontend/.env
 cp world-server/.env.example world-server/.env
 ```
 
@@ -64,8 +65,7 @@ npm run dev
 
 ```bash
 cd backend
-npm install
-npm run dev
+go run .
 ```
 
 5. Run world server:
@@ -79,6 +79,6 @@ go run .
 
 ```bash
 cd frontend && npm run build
-cd backend && npm run build
+cd backend && go build ./...
 cd world-server && go build ./...
 ```

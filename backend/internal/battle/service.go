@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 
@@ -27,10 +28,24 @@ type PresenceStore interface {
 
 type RosterStore interface {
 	LoadBattleSide(ctx context.Context, userID string, limit int) (BattleSideState, error)
+	ListBattleReadyUsers(ctx context.Context, minTerms int, limit int) ([]BattleReadyUser, error)
 }
 
 type CompletionStore interface {
 	PersistCompletion(ctx context.Context, state *BattleState, reason string) error
+}
+
+type WildEncounter struct {
+	ID      string
+	Species string
+}
+
+type BattleReadyUser struct {
+	UserID    string `json:"userId"`
+	Username  string `json:"username"`
+	Elo       int    `json:"elo"`
+	AvatarURL string `json:"avatarUrl,omitempty"`
+	TermCount int    `json:"termCount"`
 }
 
 type SnapshotBroadcaster interface {
@@ -146,6 +161,97 @@ func (s *Service) GetBattle(ctx context.Context, battleID string) (*BattleState,
 	return s.battleStore.LoadState(ctx, battleID)
 }
 
+func (s *Service) ListDevBattleUsers(ctx context.Context, limit int) ([]BattleReadyUser, error) {
+	if limit <= 0 {
+		limit = 32
+	}
+	return s.rosterStore.ListBattleReadyUsers(ctx, s.rosterSize, limit)
+}
+
+func (s *Service) CreateWildBattle(ctx context.Context, playerID string, encounter WildEncounter) (*BattleState, error) {
+	if strings.TrimSpace(playerID) == "" {
+		return nil, NewError(http.StatusBadRequest, "playerId is required")
+	}
+	if strings.TrimSpace(encounter.ID) == "" {
+		return nil, NewError(http.StatusBadRequest, "encounterId is required")
+	}
+	species := strings.TrimSpace(encounter.Species)
+	if species == "" {
+		species = "wild-term"
+	}
+
+	if err := s.presenceStore.EnsureNotInBattle(ctx, playerID); err != nil {
+		return nil, err
+	}
+
+	playerSide, err := s.rosterStore.LoadBattleSide(ctx, playerID, s.rosterSize)
+	if err != nil {
+		return nil, err
+	}
+	if len(playerSide.Terms) < s.rosterSize {
+		return nil, NewError(http.StatusUnprocessableEntity, fmt.Sprintf("player must own at least %d terms", s.rosterSize))
+	}
+
+	level := 4 + (len(encounter.ID) % 6)
+	power := 24 + (len(species) % 10)
+	maxHP := 50 + level*4
+	termKey := normalizeTermKey(species)
+
+	wildSide := BattleSideState{
+		PlayerID:    "wild:" + encounter.ID,
+		Username:    "Wild " + species,
+		StartingElo: 0,
+		CurrentElo:  0,
+		Terms: []BattleTermState{
+			{
+				OwnedTermID: "wild-term:" + encounter.ID,
+				Name:        species,
+				TermKey:     termKey,
+				Rarity:      "WILD",
+				Level:       level,
+				XP:          0,
+				HP:          maxHP,
+				MaxHP:       maxHP,
+				Power:       power,
+				Moves: []BattleMove{
+					{MoveID: "wild-bite", Name: "Wild Bite", Power: 30, Accuracy: 95, Remaining: 30},
+					{MoveID: "wild-rush", Name: "Wild Rush", Power: 36, Accuracy: 90, Remaining: 20},
+				},
+			},
+		},
+		ActiveTermIndex: 0,
+	}
+
+	now := time.Now().UTC().Format(time.RFC3339)
+	state := &BattleState{
+		BattleID:     uuid.NewString(),
+		Status:       BattleStatusOngoing,
+		Turn:         1,
+		TurnPlayerID: playerSide.PlayerID,
+		PlayerA:      playerSide,
+		PlayerB:      wildSide,
+		Events:       make([]BattleEvent, 0, 16),
+		CreatedAt:    now,
+		UpdatedAt:    now,
+		Version:      1,
+	}
+	state.AppendEvent("BATTLE_CREATED", "", fmt.Sprintf("Battle started between %s and %s", playerSide.Username, wildSide.Username))
+	state.AppendEvent("WILD_ENCOUNTER", playerSide.PlayerID, fmt.Sprintf("Encountered %s", species))
+	state.AppendEvent("TURN_STARTED", state.TurnPlayerID, fmt.Sprintf("%s's turn", playerSide.Username))
+
+	if err := s.presenceStore.SetStatus(ctx, playerID, "IN_BATTLE"); err != nil {
+		return nil, err
+	}
+	if err := s.battleStore.SaveState(ctx, state); err != nil {
+		_ = s.presenceStore.SetStatus(ctx, playerID, "ONLINE")
+		return nil, err
+	}
+	if s.broadcaster != nil {
+		s.broadcaster.BroadcastSnapshot(state)
+	}
+	return state, nil
+}
+
 func (s *Service) SubmitMove(ctx context.Context, battleID string, playerID string, moveID string) (*BattleState, error) {
 	return s.mutateBattle(ctx, battleID, func(ctx context.Context, state *BattleState) error {
 		return s.applyMove(ctx, state, playerID, moveID)
@@ -153,8 +259,8 @@ func (s *Service) SubmitMove(ctx context.Context, battleID string, playerID stri
 }
 
 func (s *Service) SelectActiveTerm(ctx context.Context, battleID string, playerID string, termID string) (*BattleState, error) {
-	return s.mutateBattle(ctx, battleID, func(_ context.Context, state *BattleState) error {
-		return s.selectTerm(state, playerID, termID)
+	return s.mutateBattle(ctx, battleID, func(ctx context.Context, state *BattleState) error {
+		return s.selectTerm(ctx, state, playerID, termID)
 	})
 }
 
@@ -248,7 +354,7 @@ func (s *Service) applyMove(ctx context.Context, state *BattleState, actorID str
 		state.Turn++
 		state.TurnPlayerID = defenderSide.PlayerID
 		state.AppendEvent("TURN_STARTED", state.TurnPlayerID, fmt.Sprintf("%s's turn", defenderSide.Username))
-		return nil
+		return s.maybeResolveWildTurn(ctx, state)
 	}
 
 	damage := CalculateDamage(attacker, defender, move)
@@ -277,21 +383,26 @@ func (s *Service) applyMove(ctx context.Context, state *BattleState, actorID str
 	state.Turn++
 	state.TurnPlayerID = defenderSide.PlayerID
 	state.AppendEvent("TURN_STARTED", state.TurnPlayerID, fmt.Sprintf("%s's turn", defenderSide.Username))
-	return nil
+	return s.maybeResolveWildTurn(ctx, state)
 }
 
-func (s *Service) selectTerm(state *BattleState, playerID string, termID string) error {
+func (s *Service) selectTerm(ctx context.Context, state *BattleState, playerID string, termID string) error {
 	if state.Status != BattleStatusOngoing {
 		return NewError(http.StatusConflict, "battle is not ongoing")
-	}
-	if state.PendingSwitchFor == nil || *state.PendingSwitchFor != playerID {
-		return NewError(http.StatusConflict, "switch is not currently required for this player")
 	}
 	if termID == "" {
 		return NewError(http.StatusBadRequest, "termId is required")
 	}
 
-	side, _, err := state.SideForPlayer(playerID)
+	forcedSwitch := state.PendingSwitchFor != nil && *state.PendingSwitchFor == playerID
+	if state.PendingSwitchFor != nil && !forcedSwitch {
+		return NewError(http.StatusConflict, "active switch is required before next move")
+	}
+	if !forcedSwitch && state.TurnPlayerID != playerID {
+		return NewError(http.StatusForbidden, "it is not this player's turn")
+	}
+
+	side, defender, err := state.SideForPlayer(playerID)
 	if err != nil {
 		return NewError(http.StatusForbidden, "player is not in this battle")
 	}
@@ -315,16 +426,13 @@ func (s *Service) selectTerm(state *BattleState, playerID string, termID string)
 
 	side.ActiveTermIndex = target
 	state.AppendEvent("TERM_SWITCHED", playerID, fmt.Sprintf("%s switched to %s", side.Username, side.Terms[target].Name))
-	state.PendingSwitchFor = nil
-
-	_, defender, err := state.SideForPlayer(playerID)
-	if err != nil {
-		return err
+	if forcedSwitch {
+		state.PendingSwitchFor = nil
 	}
 	state.Turn++
 	state.TurnPlayerID = defender.PlayerID
 	state.AppendEvent("TURN_STARTED", state.TurnPlayerID, fmt.Sprintf("%s's turn", defender.Username))
-	return nil
+	return s.maybeResolveWildTurn(ctx, state)
 }
 
 func (s *Service) completeBattle(ctx context.Context, state *BattleState, winnerID string, loserID string, reason string) error {
@@ -336,20 +444,126 @@ func (s *Service) completeBattle(ctx context.Context, state *BattleState, winner
 	state.WinnerPlayerID = &winnerID
 	state.PendingSwitchFor = nil
 
-	scoreA := 0.0
-	if winnerID == state.PlayerA.PlayerID {
-		scoreA = 1.0
-	}
-	newA, newB := elo.Apply(state.PlayerA.StartingElo, state.PlayerB.StartingElo, scoreA, s.eloKFactor)
-	state.PlayerA.CurrentElo = newA
-	state.PlayerB.CurrentElo = newB
+	isPVP := !isWildPlayerID(state.PlayerA.PlayerID) && !isWildPlayerID(state.PlayerB.PlayerID)
+	if isPVP {
+		scoreA := 0.0
+		if winnerID == state.PlayerA.PlayerID {
+			scoreA = 1.0
+		}
+		newA, newB := elo.Apply(state.PlayerA.StartingElo, state.PlayerB.StartingElo, scoreA, s.eloKFactor)
+		state.PlayerA.CurrentElo = newA
+		state.PlayerB.CurrentElo = newB
 
-	if err := s.completeStore.PersistCompletion(ctx, state, reason); err != nil {
-		return err
+		if err := s.completeStore.PersistCompletion(ctx, state, reason); err != nil {
+			return err
+		}
 	}
 
 	state.AppendEvent("BATTLE_COMPLETED", winnerID, fmt.Sprintf("Battle complete. Winner: %s", winnerID))
-	_ = s.presenceStore.SetStatus(ctx, winnerID, "ONLINE")
-	_ = s.presenceStore.SetStatus(ctx, loserID, "ONLINE")
+	if !isWildPlayerID(winnerID) {
+		_ = s.presenceStore.SetStatus(ctx, winnerID, "ONLINE")
+	}
+	if !isWildPlayerID(loserID) {
+		_ = s.presenceStore.SetStatus(ctx, loserID, "ONLINE")
+	}
 	return nil
+}
+
+func (s *Service) maybeResolveWildTurn(ctx context.Context, state *BattleState) error {
+	if state.Status != BattleStatusOngoing || state.PendingSwitchFor != nil {
+		return nil
+	}
+	if !isWildPlayerID(state.TurnPlayerID) {
+		return nil
+	}
+
+	attackerSide, defenderSide, err := state.SideForPlayer(state.TurnPlayerID)
+	if err != nil {
+		return err
+	}
+	attacker := attackerSide.ActiveTerm()
+	defender := defenderSide.ActiveTerm()
+	if attacker == nil || defender == nil || len(attacker.Moves) == 0 {
+		return nil
+	}
+
+	moveIndex := 0
+	for i := range attacker.Moves {
+		if attacker.Moves[i].Remaining > 0 {
+			moveIndex = i
+			break
+		}
+	}
+	move := attacker.Moves[moveIndex]
+	if attacker.Moves[moveIndex].Remaining > 0 {
+		attacker.Moves[moveIndex].Remaining--
+	}
+
+	state.AppendEvent("MOVE_USED", attackerSide.PlayerID, fmt.Sprintf("%s used %s", attacker.Name, move.Name))
+	if !MoveHits(state.BattleID, state.Turn, attackerSide.PlayerID, move.MoveID, move.Accuracy) {
+		state.AppendEvent("MOVE_MISSED", attackerSide.PlayerID, fmt.Sprintf("%s missed", move.Name))
+		state.Turn++
+		state.TurnPlayerID = defenderSide.PlayerID
+		state.AppendEvent("TURN_STARTED", state.TurnPlayerID, fmt.Sprintf("%s's turn", defenderSide.Username))
+		return nil
+	}
+
+	damage := CalculateDamage(attacker, defender, move)
+	defender.HP -= damage
+	if defender.HP < 0 {
+		defender.HP = 0
+	}
+	state.AppendEvent("DAMAGE_APPLIED", attackerSide.PlayerID, fmt.Sprintf("%s took %d damage", defender.Name, damage))
+
+	if defender.HP == 0 {
+		defender.Fainted = true
+		state.AppendEvent("TERM_FAINTED", defenderSide.PlayerID, fmt.Sprintf("%s fainted", defender.Name))
+		if !defenderSide.HasAvailableTerms() {
+			return s.completeBattle(ctx, state, attackerSide.PlayerID, defenderSide.PlayerID, "KO")
+		}
+
+		state.Turn++
+		state.TurnPlayerID = defenderSide.PlayerID
+		pending := defenderSide.PlayerID
+		state.PendingSwitchFor = &pending
+		state.AppendEvent("SWITCH_REQUIRED", defenderSide.PlayerID, fmt.Sprintf("%s must switch terms", defenderSide.Username))
+		return nil
+	}
+
+	state.Turn++
+	state.TurnPlayerID = defenderSide.PlayerID
+	state.AppendEvent("TURN_STARTED", state.TurnPlayerID, fmt.Sprintf("%s's turn", defenderSide.Username))
+	return nil
+}
+
+func isWildPlayerID(playerID string) bool {
+	return strings.HasPrefix(playerID, "wild:")
+}
+
+func normalizeTermKey(value string) string {
+	value = strings.TrimSpace(strings.ToLower(value))
+	if value == "" {
+		return ""
+	}
+	switch value {
+	case "c++", "cpp", "c-plus-plus", "cplusplus":
+		return "cpp"
+	}
+	var out []rune
+	prevDash := false
+	for _, r := range value {
+		isAlnum := (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9')
+		if isAlnum {
+			out = append(out, r)
+			prevDash = false
+			continue
+		}
+		if r == '-' || r == '_' || r == ' ' {
+			if !prevDash {
+				out = append(out, '-')
+				prevDash = true
+			}
+		}
+	}
+	return strings.Trim(string(out), "-")
 }

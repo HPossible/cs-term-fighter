@@ -238,13 +238,17 @@ func (w *AuthoritativeWorld) Run(ctx context.Context, tickInterval time.Duration
 	}
 
 	go func() {
+		// Closing channel, when the current go routine finishes
 		defer close(ch)
 
 		ticker := time.NewTicker(tickInterval)
+		// Closing channel
 		defer ticker.Stop()
 
 		dt := tickInterval.Seconds()
+		// Infinite loop
 		for {
+			// Case order doesn't matter for select statement
 			select {
 			case <-ctx.Done():
 				return
@@ -252,6 +256,7 @@ func (w *AuthoritativeWorld) Run(ctx context.Context, tickInterval time.Duration
 				res := w.Tick(dt)
 				select {
 				case ch <- res:
+				// This case occurs when channel is blocked sending result, but receives context for done from caller. Should terminate the function immedaitely
 				case <-ctx.Done():
 					return
 				}
