@@ -17,7 +17,11 @@ export function TeamPanel({ terms, activeTermId, disabled, onSelectTerm }: TeamP
           disabled={disabled || term.fainted || term.hp <= 0 || term.ownedTermId === activeTermId}
           onClick={() => onSelectTerm(term.ownedTermId)}
         >
-          Switch to {term.name} ({term.hp}/{term.maxHp})
+          <strong>Switch to {term.nickname || term.name}</strong>
+          <span>Lv {term.level}</span>
+          <span>
+            HP {term.hp}/{term.maxHp}
+          </span>
         </button>
       ))}
     </div>

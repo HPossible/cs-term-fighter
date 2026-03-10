@@ -24,3 +24,9 @@ Testing strategies:
 
 Map Example:
 https://www.notebookcheck.net/fileadmin/Notebooks/News/_nc5/Steam-This-Pokmon-inspired-RPG-is-less-than-1-on-the-platform.jpg
+
+
+Implementing pokemon-player collision triggered battle:
+1. World.go detects collision, returns all the collision in encounters of TickResult
+2. Main.go's hub run function should call the battle API to create battle, then return the battle ID to client
+3.

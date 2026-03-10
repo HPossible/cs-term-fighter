@@ -1,4 +1,4 @@
-import type { GridPosition } from '../types/world'
+import type { GridPosition, WorldEncounter } from '../types/world.js'
 
 export type MovementInput = {
   up: boolean
@@ -42,10 +42,57 @@ export type WorldSocketEvent =
   | { type: 'open' }
   | { type: 'closed'; code: number; reason: string; wasClean: boolean }
   | { type: 'error'; error: string }
-  | { type: 'connected'; worldId: string; map?: WorldMapState }
-  | { type: 'player_added'; worldId: string; playerId: string; player?: SnapshotPlayer; map?: WorldMapState }
+  | { type: 'connected'; worldId: string; map?: WorldMapState; pokemons?: WorldEncounter[] }
+  | {
+      type: 'player_added'
+      worldId: string
+      playerId: string
+      player?: SnapshotPlayer
+      map?: WorldMapState
+      pokemons?: WorldEncounter[]
+    }
   | { type: 'player_disconnected'; worldId: string }
-  | { type: 'world_tick'; worldId: string; tick: number; snapshot?: WorldSnapshot; map?: WorldMapState }
+  | {
+      type: 'world_tick'
+      worldId: string
+      tick: number
+      snapshot?: WorldSnapshot
+      map?: WorldMapState
+      pokemons?: WorldEncounter[]
+    }
+  | {
+      type: 'battle_invite_received'
+      inviteId: string
+      fromPlayerId: string
+      expiresAt?: string
+    }
+  | {
+      type: 'battle_invite_pending'
+      inviteId: string
+      toPlayerId: string
+      expiresAt?: string
+    }
+  | {
+      type: 'battle_invite_rejected'
+      inviteId: string
+      byPlayerId: string
+    }
+  | {
+      type: 'battle_invite_expired'
+      inviteId: string
+    }
+  | {
+      type: 'battle_invite_accepted'
+      inviteId: string
+      battleId: string
+      playerAId: string
+      playerBId: string
+    }
+  | {
+      type: 'battle_invite_failed'
+      inviteId: string
+      reason: string
+    }
 
 type RawTilePos = { X: number; Y: number }
 type RawPlayerState = {
@@ -71,6 +118,11 @@ type RawMapState = {
   walkable: boolean[]
   rows?: string[]
   text?: string
+}
+type RawWildPokemon = {
+  id: string
+  species: string
+  tile: RawTilePos
 }
 
 const EMPTY_INPUT: MovementInput = {
@@ -175,6 +227,18 @@ export class WorldSocketApi {
     this.send({ type: 'input', input })
   }
 
+  requestBattleInvite(targetPlayerId: string): void {
+    const trimmed = targetPlayerId.trim()
+    if (!trimmed) return
+    this.send({ type: 'battle_invite_request', targetPlayerId: trimmed })
+  }
+
+  respondToBattleInvite(inviteId: string, accept: boolean): void {
+    const trimmed = inviteId.trim()
+    if (!trimmed) return
+    this.send({ type: 'battle_invite_response', inviteId: trimmed, accept })
+  }
+
   disconnect(): void {
     this.send({ type: 'disconnect' })
     if (this.socket) {
@@ -270,6 +334,7 @@ function decodeServerMessage(value: unknown): WorldSocketEvent | null {
       type: 'connected',
       worldId: asString(value.worldId) ?? '',
       map: mapFromRaw(value.map),
+      pokemons: pokemonsFromRaw(value.pokemons),
     }
   }
 
@@ -280,6 +345,7 @@ function decodeServerMessage(value: unknown): WorldSocketEvent | null {
       playerId: asString(value.playerId) ?? '',
       map: mapFromRaw(value.map),
       player: playerFromRaw(value.player),
+      pokemons: pokemonsFromRaw(value.pokemons),
     }
   }
 
@@ -297,10 +363,67 @@ function decodeServerMessage(value: unknown): WorldSocketEvent | null {
       tick: asNumber(value.tick) ?? 0,
       map: mapFromRaw(value.map),
       snapshot: snapshotFromRaw(value.snapshot),
+      pokemons: pokemonsFromRaw(value.pokemons),
+    }
+  }
+
+  if (type === 'battle_invite_received') {
+    return {
+      type: 'battle_invite_received',
+      inviteId: asString(value.inviteId) ?? '',
+      fromPlayerId: asString(value.fromPlayerId) ?? '',
+      expiresAt: asString(value.expiresAt),
+    }
+  }
+
+  if (type === 'battle_invite_pending') {
+    return {
+      type: 'battle_invite_pending',
+      inviteId: asString(value.inviteId) ?? '',
+      toPlayerId: asString(value.toPlayerId) ?? '',
+      expiresAt: asString(value.expiresAt),
+    }
+  }
+
+  if (type === 'battle_invite_rejected') {
+    return {
+      type: 'battle_invite_rejected',
+      inviteId: asString(value.inviteId) ?? '',
+      byPlayerId: asString(value.byPlayerId) ?? '',
+    }
+  }
+
+  if (type === 'battle_invite_expired') {
+    return {
+      type: 'battle_invite_expired',
+      inviteId: asString(value.inviteId) ?? '',
+    }
+  }
+
+  if (type === 'battle_invite_accepted') {
+    return {
+      type: 'battle_invite_accepted',
+      inviteId: asString(value.inviteId) ?? '',
+      battleId: asString(value.battleId) ?? '',
+      playerAId: asString(value.playerAId) ?? '',
+      playerBId: asString(value.playerBId) ?? '',
+    }
+  }
+
+  if (type === 'battle_invite_failed') {
+    const reason = asString(value.reason)
+    return {
+      type: 'battle_invite_failed',
+      inviteId: asString(value.inviteId) ?? '',
+      reason: reason && reason.length > 0 ? reason : asString(value.error) ?? 'battle invite failed',
     }
   }
 
   return null
+}
+
+export function decodeWorldSocketEventForTest(value: unknown): WorldSocketEvent | null {
+  return decodeServerMessage(value)
 }
 
 function mapFromRaw(value: unknown): WorldMapState | undefined {
@@ -348,6 +471,28 @@ function snapshotFromRaw(value: unknown): WorldSnapshot | undefined {
     players,
     occupancy,
   }
+}
+
+function pokemonsFromRaw(value: unknown): WorldEncounter[] | undefined {
+  if (!Array.isArray(value)) {
+    return undefined
+  }
+
+  const out: WorldEncounter[] = []
+  for (const item of value) {
+    if (!isRecord(item)) {
+      continue
+    }
+    const raw = item as Partial<RawWildPokemon>
+    const id = asString(raw.id)
+    const species = asString(raw.species)
+    const tile = tileFromRaw(raw.tile)
+    if (!id || !species || !tile) {
+      continue
+    }
+    out.push({ id, species, tile })
+  }
+  return out
 }
 
 function playerFromRaw(value: unknown): SnapshotPlayer | undefined {

@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"strconv"
+	"strings"
 
 	"cs-term-fighter/backend/internal/battle"
 	"cs-term-fighter/backend/internal/http/middleware"
@@ -14,6 +16,8 @@ import (
 type BattleHandlers struct {
 	Service interface {
 		CreateBattle(ctx context.Context, playerAID string, playerBID string) (*battle.BattleState, error)
+		CreateWildBattle(ctx context.Context, playerID string, encounter battle.WildEncounter) (*battle.BattleState, error)
+		ListDevBattleUsers(ctx context.Context, limit int) ([]battle.BattleReadyUser, error)
 		GetBattle(ctx context.Context, battleID string) (*battle.BattleState, error)
 		SubmitMove(ctx context.Context, battleID string, playerID string, moveID string) (*battle.BattleState, error)
 		SelectActiveTerm(ctx context.Context, battleID string, playerID string, termID string) (*battle.BattleState, error)
@@ -28,28 +32,61 @@ type createBattleRequest struct {
 }
 
 type submitActionRequest struct {
-	PlayerID   string `json:"playerId"`
 	ActionType string `json:"actionType"`
 	MoveID     string `json:"moveId"`
 }
 
 type selectTermRequest struct {
-	PlayerID string `json:"playerId"`
-	TermID   string `json:"termId"`
+	TermID string `json:"termId"`
 }
 
 type forfeitRequest struct {
-	PlayerID string `json:"playerId"`
+}
+
+type createWildBattleRequest struct {
+	EncounterID string `json:"encounterId"`
+	Species     string `json:"species"`
 }
 
 func NewBattleHandlers(service interface {
 	CreateBattle(ctx context.Context, playerAID string, playerBID string) (*battle.BattleState, error)
+	CreateWildBattle(ctx context.Context, playerID string, encounter battle.WildEncounter) (*battle.BattleState, error)
+	ListDevBattleUsers(ctx context.Context, limit int) ([]battle.BattleReadyUser, error)
 	GetBattle(ctx context.Context, battleID string) (*battle.BattleState, error)
 	SubmitMove(ctx context.Context, battleID string, playerID string, moveID string) (*battle.BattleState, error)
 	SelectActiveTerm(ctx context.Context, battleID string, playerID string, termID string) (*battle.BattleState, error)
 	Forfeit(ctx context.Context, battleID string, playerID string) (*battle.BattleState, error)
 }, devMode bool) *BattleHandlers {
 	return &BattleHandlers{Service: service, DevMode: devMode}
+}
+
+func (h *BattleHandlers) HandleListDevBattleUsers(w http.ResponseWriter, r *http.Request) {
+	if !h.DevMode {
+		writeError(w, http.StatusForbidden, "dev battle user listing is disabled")
+		return
+	}
+
+	limit := 32
+	if rawLimit := r.URL.Query().Get("limit"); rawLimit != "" {
+		parsed, err := strconv.Atoi(rawLimit)
+		if err != nil || parsed <= 0 {
+			writeError(w, http.StatusBadRequest, "limit must be a positive integer")
+			return
+		}
+		if parsed > 100 {
+			parsed = 100
+		}
+		limit = parsed
+	}
+
+	users, err := h.Service.ListDevBattleUsers(r.Context(), limit)
+	if err != nil {
+		writeBattleError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"users": users,
+	})
 }
 
 func (h *BattleHandlers) HandleCreateDevBattle(w http.ResponseWriter, r *http.Request) {
@@ -71,15 +108,26 @@ func (h *BattleHandlers) HandleCreateDevBattle(w http.ResponseWriter, r *http.Re
 	}
 
 	writeJSON(w, http.StatusCreated, map[string]string{
-		"battleId": state.BattleID,
-		"status":   string(state.Status),
+		"battleId":  state.BattleID,
+		"status":    string(state.Status),
+		"entryType": "PVP",
 	})
 }
 
 func (h *BattleHandlers) HandleGetBattle(w http.ResponseWriter, r *http.Request) {
+	user, err := middleware.RequireAuthenticatedUser(r)
+	if err != nil {
+		writeError(w, http.StatusUnauthorized, "authentication required")
+		return
+	}
+
 	state, err := h.Service.GetBattle(r.Context(), r.PathValue("battleId"))
 	if err != nil {
 		writeBattleError(w, err)
+		return
+	}
+	if state.PlayerA.PlayerID != user.UserID && state.PlayerB.PlayerID != user.UserID {
+		writeError(w, http.StatusForbidden, "user is not in this battle")
 		return
 	}
 	writeJSON(w, http.StatusOK, state)
@@ -96,12 +144,13 @@ func (h *BattleHandlers) HandleSubmitAction(w http.ResponseWriter, r *http.Reque
 		writeError(w, http.StatusBadRequest, "only MOVE actionType is supported in MVP")
 		return
 	}
-	if err := middleware.RequireMatchingUserID(r, req.PlayerID); err != nil {
-		writeError(w, http.StatusUnauthorized, err.Error())
+	user, err := middleware.RequireAuthenticatedUser(r)
+	if err != nil {
+		writeError(w, http.StatusUnauthorized, "authentication required")
 		return
 	}
 
-	state, err := h.Service.SubmitMove(r.Context(), battleID, req.PlayerID, req.MoveID)
+	state, err := h.Service.SubmitMove(r.Context(), battleID, user.UserID, req.MoveID)
 	if err != nil {
 		writeBattleError(w, err)
 		return
@@ -116,12 +165,13 @@ func (h *BattleHandlers) HandleSelectActiveTerm(w http.ResponseWriter, r *http.R
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	if err := middleware.RequireMatchingUserID(r, req.PlayerID); err != nil {
-		writeError(w, http.StatusUnauthorized, err.Error())
+	user, err := middleware.RequireAuthenticatedUser(r)
+	if err != nil {
+		writeError(w, http.StatusUnauthorized, "authentication required")
 		return
 	}
 
-	state, err := h.Service.SelectActiveTerm(r.Context(), battleID, req.PlayerID, req.TermID)
+	state, err := h.Service.SelectActiveTerm(r.Context(), battleID, user.UserID, req.TermID)
 	if err != nil {
 		writeBattleError(w, err)
 		return
@@ -136,17 +186,52 @@ func (h *BattleHandlers) HandleForfeit(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	if err := middleware.RequireMatchingUserID(r, req.PlayerID); err != nil {
-		writeError(w, http.StatusUnauthorized, err.Error())
+	user, err := middleware.RequireAuthenticatedUser(r)
+	if err != nil {
+		writeError(w, http.StatusUnauthorized, "authentication required")
 		return
 	}
 
-	state, err := h.Service.Forfeit(r.Context(), battleID, req.PlayerID)
+	state, err := h.Service.Forfeit(r.Context(), battleID, user.UserID)
 	if err != nil {
 		writeBattleError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, state)
+}
+
+func (h *BattleHandlers) HandleCreateDevWildBattle(w http.ResponseWriter, r *http.Request) {
+	if !h.DevMode {
+		writeError(w, http.StatusForbidden, "dev battle creation is disabled")
+		return
+	}
+
+	user, err := middleware.RequireAuthenticatedUser(r)
+	if err != nil {
+		writeError(w, http.StatusUnauthorized, "authentication required")
+		return
+	}
+
+	var req createWildBattleRequest
+	if err := readJSON(r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+
+	state, err := h.Service.CreateWildBattle(r.Context(), user.UserID, battle.WildEncounter{
+		ID:      strings.TrimSpace(req.EncounterID),
+		Species: strings.TrimSpace(req.Species),
+	})
+	if err != nil {
+		writeBattleError(w, err)
+		return
+	}
+
+	writeJSON(w, http.StatusCreated, map[string]string{
+		"battleId":  state.BattleID,
+		"status":    string(state.Status),
+		"entryType": "WILD",
+	})
 }
 
 func writeBattleError(w http.ResponseWriter, err error) {

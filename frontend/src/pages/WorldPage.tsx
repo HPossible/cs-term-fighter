@@ -399,6 +399,25 @@ export function WorldPage() {
 
   // backend/world socket (main)
   useEffect(() => {
+    let cancelled = false
+    setDevBattleUsersError(null)
+    getDevBattleUsers()
+      .then((users) => {
+        if (cancelled) return
+        setDevBattleUsers(users)
+      })
+      .catch((error) => {
+        if (cancelled) return
+        setDevBattleUsers([])
+        setDevBattleUsersError(error instanceof Error ? error.message : 'Failed to load battle users')
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [])
+
+  // backend/world socket (main)
+  useEffect(() => {
     setPresence('connecting')
     setWorldError(null)
     setWorldId('')

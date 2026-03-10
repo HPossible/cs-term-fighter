@@ -1,5 +1,3 @@
-// Redis could be used to store the inventory data for each player online
-
 package main
 
 import (
@@ -7,9 +5,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"math/rand"
 	"net/http"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -22,15 +22,32 @@ import (
 	"github.com/redis/go-redis/v9"
 )
 
+const (
+	defaultWildPokemonMaxActive  = 5
+	defaultWildRespawnMinSeconds = 45
+	defaultWildRespawnMaxSeconds = 120
+	defaultWorldPort             = 8080
+	defaultWorldWidth            = 100
+	defaultWorldHeight           = 100
+	defaultWorldTickMS           = 120
+	defaultRedisAddr             = "localhost:6379"
+	defaultWorldID               = "world-1"
+	defaultWorldMapFile          = "assets/map.txt"
+)
+
 // Configuration Reading
 type config struct {
-	port              int
-	redisAddr         string
-	worldID           string
-	width             int
-	height            int
-	tickMS            int
-	mapFile           string
+	port                  int
+	redisAddr             string
+	worldID               string
+	width                 int
+	height                int
+	tickMS                int
+	mapFile               string
+	battleAPIBaseURL      string
+	wildPokemonMaxActive  int
+	wildRespawnMinSeconds int
+	wildRespawnMaxSeconds int
 }
 
 func getEnv(key, fallback string) string {
@@ -48,24 +65,60 @@ func mustAtoi(value string, fallback int) int {
 	return parsed
 }
 
-func loadConfig() config {
-	return config{
-		port:              mustAtoi(getEnv("PORT", "8080"), 8080),
-		redisAddr:         getEnv("REDIS_ADDR", "localhost:6379"),
-		worldID:           getEnv("WORLD_ID", "world-1"),
-		width:             mustAtoi(getEnv("WORLD_WIDTH", "100"), 100),
-		height:            mustAtoi(getEnv("WORLD_HEIGHT", "100"), 100),
-		tickMS:            mustAtoi(getEnv("WORLD_TICK_MS", "120"), 120),
-		mapFile:           strings.TrimSpace(getEnv("WORLD_MAP_FILE", "assets/map.txt")),
+func parseCSV(raw string) []string {
+	parts := strings.Split(raw, ",")
+	clean := make([]string, 0, len(parts))
+	seen := make(map[string]struct{}, len(parts))
+	for _, part := range parts {
+		item := strings.TrimSpace(part)
+		if item == "" {
+			continue
+		}
+		if _, exists := seen[item]; exists {
+			continue
+		}
+		seen[item] = struct{}{}
+		clean = append(clean, item)
 	}
+	return clean
 }
 
+func speciesFromEncounterTemplates(templates []gamemap.EncounterTemplate) []string {
+	if len(templates) == 0 {
+		return nil
+	}
 
+	seen := make(map[string]struct{}, len(templates))
+	species := make([]string, 0, len(templates))
+	for _, template := range templates {
+		name := strings.TrimSpace(template.Name)
+		if name == "" {
+			continue
+		}
+		if _, exists := seen[name]; exists {
+			continue
+		}
+		seen[name] = struct{}{}
+		species = append(species, name)
+	}
+	return species
+}
 
-
-
-
-
+func loadConfig() config {
+	return config{
+		port:                  mustAtoi(getEnv("PORT", strconv.Itoa(defaultWorldPort)), defaultWorldPort),
+		redisAddr:             getEnv("REDIS_ADDR", defaultRedisAddr),
+		worldID:               getEnv("WORLD_ID", defaultWorldID),
+		width:                 mustAtoi(getEnv("WORLD_WIDTH", strconv.Itoa(defaultWorldWidth)), defaultWorldWidth),
+		height:                mustAtoi(getEnv("WORLD_HEIGHT", strconv.Itoa(defaultWorldHeight)), defaultWorldHeight),
+		tickMS:                mustAtoi(getEnv("WORLD_TICK_MS", strconv.Itoa(defaultWorldTickMS)), defaultWorldTickMS),
+		mapFile:               strings.TrimSpace(getEnv("WORLD_MAP_FILE", defaultWorldMapFile)),
+		battleAPIBaseURL:      strings.TrimSpace(getEnv("BATTLE_API_BASE_URL", defaultBattleAPIBaseURL)),
+		wildPokemonMaxActive:  mustAtoi(getEnv("WILD_POKEMON_MAX_ACTIVE", strconv.Itoa(defaultWildPokemonMaxActive)), defaultWildPokemonMaxActive),
+		wildRespawnMinSeconds: mustAtoi(getEnv("WILD_POKEMON_RESPAWN_MIN_SEC", strconv.Itoa(defaultWildRespawnMinSeconds)), defaultWildRespawnMinSeconds),
+		wildRespawnMaxSeconds: mustAtoi(getEnv("WILD_POKEMON_RESPAWN_MAX_SEC", strconv.Itoa(defaultWildRespawnMaxSeconds)), defaultWildRespawnMaxSeconds),
+	}
+}
 
 // Gorilla websocket configuration, allow upgrading HTTP server to WS
 var upgrader = websocket.Upgrader{
@@ -74,18 +127,16 @@ var upgrader = websocket.Upgrader{
 	},
 }
 
-// Server side counter to assign player ID to new player, starts from 0
+// Server-side counters used for deterministic IDs in dev/testing.
 var playerSeq atomic.Uint64
-
-
-
-
-
-
+var wildPokemonSeq atomic.Uint64
 
 type wsClientMessage struct {
-	Type     string          `json:"type"`
-	Input    *wsInputPayload `json:"input,omitempty"`
+	Type           string          `json:"type"`
+	Input          *wsInputPayload `json:"input,omitempty"`
+	TargetPlayerID string          `json:"targetPlayerId,omitempty"`
+	InviteID       string          `json:"inviteId,omitempty"`
+	Accept         *bool           `json:"accept,omitempty"`
 }
 
 type wsInputPayload struct {
@@ -127,17 +178,32 @@ type wsMapState struct {
 	Text     string   `json:"text"`
 }
 
-type wsServerMessage struct {
-	Type     string                 `json:"type"`
-	Error    string                 `json:"error,omitempty"`
-	WorldID  string                 `json:"worldId,omitempty"`
-	PlayerID string                 `json:"playerId,omitempty"`
-	Map      *wsMapState            `json:"map,omitempty"`
-	Player   *gamemap.PlayerState   `json:"player,omitempty"`
-	Snapshot *gamemap.WorldSnapshot `json:"snapshot,omitempty"`
-	Tick     uint64                 `json:"tick,omitempty"`
+type wsWildPokemon struct {
+	ID      string          `json:"id"`
+	Species string          `json:"species"`
+	Tile    gamemap.TilePos `json:"tile"`
 }
 
+type wsServerMessage struct {
+	Type         string                 `json:"type"`
+	Error        string                 `json:"error,omitempty"`
+	WorldID      string                 `json:"worldId,omitempty"`
+	PlayerID     string                 `json:"playerId,omitempty"`
+	Map          *wsMapState            `json:"map,omitempty"`
+	Player       *gamemap.PlayerState   `json:"player,omitempty"`
+	Pokemons     []wsWildPokemon        `json:"pokemons,omitempty"`
+	Snapshot     *gamemap.WorldSnapshot `json:"snapshot,omitempty"`
+	Tick         uint64                 `json:"tick,omitempty"`
+	InviteID     string                 `json:"inviteId,omitempty"`
+	FromPlayerID string                 `json:"fromPlayerId,omitempty"`
+	ToPlayerID   string                 `json:"toPlayerId,omitempty"`
+	ByPlayerID   string                 `json:"byPlayerId,omitempty"`
+	ExpiresAt    string                 `json:"expiresAt,omitempty"`
+	BattleID     string                 `json:"battleId,omitempty"`
+	PlayerAID    string                 `json:"playerAId,omitempty"`
+	PlayerBID    string                 `json:"playerBId,omitempty"`
+	Reason       string                 `json:"reason,omitempty"`
+}
 
 type registerCommand struct {
 	client      *wsClient
@@ -158,50 +224,118 @@ type disconnectCommand struct {
 	client *wsClient
 }
 
+type worldHubConfig struct {
+	maxWildPokemon int
+	wildRespawnMin time.Duration
+	wildRespawnMax time.Duration
+	wildSpecies    []string
+	rng            *rand.Rand
+	now            func() time.Time
+	battleCreator  battleCreator
+}
+
+func (c worldHubConfig) normalize() worldHubConfig {
+	if c.maxWildPokemon < 0 {
+		c.maxWildPokemon = 0
+	}
+
+	if c.wildRespawnMin <= 0 {
+		c.wildRespawnMin = time.Duration(defaultWildRespawnMinSeconds) * time.Second
+	}
+	if c.wildRespawnMax <= 0 {
+		c.wildRespawnMax = time.Duration(defaultWildRespawnMaxSeconds) * time.Second
+	}
+	if c.wildRespawnMax < c.wildRespawnMin {
+		c.wildRespawnMax = c.wildRespawnMin
+	}
+
+	if len(c.wildSpecies) > 0 {
+		c.wildSpecies = parseCSV(strings.Join(c.wildSpecies, ","))
+	}
+
+	if c.rng == nil {
+		c.rng = rand.New(rand.NewSource(time.Now().UnixNano()))
+	}
+	if c.now == nil {
+		c.now = time.Now
+	}
+
+	return c
+}
+
 type worldHub struct {
 	worldID      string
 	world        *gamemap.AuthoritativeWorld
 	mapState     *wsMapState
 	tickInterval time.Duration
 
-	// Channels are communication endpoints through which other goroutines send requests to it.
-	// The type following the chan declaration refers to the type of input value for that particular channel.
-	register   chan registerCommand
-	unregister chan unregisterCommand
-	setInput   chan inputCommand
-	disconnect chan disconnectCommand
-
+	register           chan registerCommand
+	unregister         chan unregisterCommand
+	setInput           chan inputCommand
+	disconnect         chan disconnectCommand
+	battleInvite       chan battleInviteRequestCommand
+	battleInviteAnswer chan battleInviteResponseCommand
+	battleCreated      chan battleInviteCreatedCommand
 
 	clients        map[*wsClient]struct{}
 	playerToClient map[string]*wsClient
+
+	maxWildPokemon int
+	wildRespawnMin time.Duration
+	wildRespawnMax time.Duration
+	wildSpecies    []string
+	now            func() time.Time
+	rng            *rand.Rand
+	wildPokemons   map[string]wsWildPokemon
+	wildRespawnDue []time.Time
+	invites        map[string]battleInvite
+	pendingInvite  map[string]string
+	battleCreator  battleCreator
 }
 
-
-
-
-
-
-
-
-
-
-
-
-
-
 func newWorldHub(worldID string, world *gamemap.AuthoritativeWorld, mapState *wsMapState, tickInterval time.Duration) *worldHub {
-	return &worldHub{
-		worldID:        worldID,
-		world:          world,
-		mapState:       mapState,
-		tickInterval:   tickInterval,
-		register:       make(chan registerCommand, 256),
-		unregister:     make(chan unregisterCommand, 256),
-		setInput:       make(chan inputCommand, 4096),
-		disconnect:     make(chan disconnectCommand, 1024),
-		clients:        make(map[*wsClient]struct{}),
-		playerToClient: make(map[string]*wsClient),
+	return newWorldHubWithConfig(worldID, world, mapState, tickInterval, worldHubConfig{})
+}
+
+func newWorldHubWithConfig(worldID string, world *gamemap.AuthoritativeWorld, mapState *wsMapState, tickInterval time.Duration, cfg worldHubConfig) *worldHub {
+	cfg = cfg.normalize()
+	wildSpecies := append([]string(nil), cfg.wildSpecies...)
+	if len(wildSpecies) == 0 {
+		wildSpecies = speciesFromEncounterTemplates(world.EncounterTemplates())
 	}
+
+	h := &worldHub{
+		worldID:            worldID,
+		world:              world,
+		mapState:           mapState,
+		tickInterval:       tickInterval,
+		register:           make(chan registerCommand, 256),
+		unregister:         make(chan unregisterCommand, 256),
+		setInput:           make(chan inputCommand, 4096),
+		disconnect:         make(chan disconnectCommand, 1024),
+		battleInvite:       make(chan battleInviteRequestCommand, 256),
+		battleInviteAnswer: make(chan battleInviteResponseCommand, 256),
+		battleCreated:      make(chan battleInviteCreatedCommand, 256),
+		clients:            make(map[*wsClient]struct{}),
+		playerToClient:     make(map[string]*wsClient),
+		maxWildPokemon:     cfg.maxWildPokemon,
+		wildRespawnMin:     cfg.wildRespawnMin,
+		wildRespawnMax:     cfg.wildRespawnMax,
+		wildSpecies:        wildSpecies,
+		now:                cfg.now,
+		rng:                cfg.rng,
+		wildPokemons:       make(map[string]wsWildPokemon),
+		wildRespawnDue:     make([]time.Time, 0),
+		invites:            make(map[string]battleInvite),
+		pendingInvite:      make(map[string]string),
+		battleCreator:      cfg.battleCreator,
+	}
+
+	if h.maxWildPokemon > 0 {
+		h.fillWildPokemonToCapLocked(h.world.Snapshot())
+	}
+
+	return h
 }
 
 func (h *worldHub) run(ctx context.Context) {
@@ -215,9 +349,10 @@ func (h *worldHub) run(ctx context.Context) {
 		case cmd := <-h.register:
 			h.clients[cmd.client] = struct{}{}
 			h.sendToClient(cmd.client, wsServerMessage{
-				Type:    "connected",
-				WorldID: h.worldID,
-				Map:     h.mapState,
+				Type:     "connected",
+				WorldID:  h.worldID,
+				Map:      h.mapState,
+				Pokemons: h.snapshotWildPokemons(),
 			})
 			h.handleRegister(cmd)
 		case cmd := <-h.unregister:
@@ -238,6 +373,7 @@ func (h *worldHub) run(ctx context.Context) {
 				continue
 			}
 			playerID := cmd.client.playerID
+			h.cancelInvitesForPlayer(playerID, "player disconnected")
 			h.world.DisconnectPlayer(playerID)
 			delete(h.playerToClient, playerID)
 			cmd.client.playerID = ""
@@ -245,13 +381,26 @@ func (h *worldHub) run(ctx context.Context) {
 				Type:    "player_disconnected",
 				WorldID: h.worldID,
 			})
+		case cmd := <-h.battleInvite:
+			h.handleBattleInviteRequest(cmd)
+		case cmd := <-h.battleInviteAnswer:
+			h.handleBattleInviteResponse(cmd)
+		case cmd := <-h.battleCreated:
+			h.handleBattleInviteCreated(cmd)
 		case <-ticker.C:
 			res := h.world.Tick(h.tickInterval.Seconds())
+			now := h.now().UTC()
+			h.expirePendingInvites(now)
+
+			h.handleWildPokemonEncounters(res.Updates, now)
+			h.processDueWildRespawns(res.Snapshot, now)
+
 			h.broadcast(wsServerMessage{
 				Type:     "world_tick",
 				WorldID:  h.worldID,
 				Tick:     res.Tick,
 				Snapshot: &res.Snapshot,
+				Pokemons: h.snapshotWildPokemons(),
 			})
 		}
 	}
@@ -293,6 +442,7 @@ func (h *worldHub) handleRegister(cmd registerCommand) {
 		PlayerID: playerID,
 		Map:      h.mapState,
 		Player:   &state,
+		Pokemons: h.snapshotWildPokemons(),
 	})
 }
 
@@ -302,11 +452,172 @@ func (h *worldHub) removeClient(c *wsClient) {
 	}
 	delete(h.clients, c)
 	if c.playerID != "" {
+		h.cancelInvitesForPlayer(c.playerID, "player disconnected")
 		h.world.DisconnectPlayer(c.playerID)
 		delete(h.playerToClient, c.playerID)
 		c.playerID = ""
 	}
 	close(c.send)
+}
+
+func (h *worldHub) handleWildPokemonEncounters(updates []gamemap.PlayerTickUpdate, now time.Time) {
+	if len(h.wildPokemons) == 0 {
+		return
+	}
+
+	for _, update := range updates {
+		if !update.EnteredNewTile {
+			continue
+		}
+
+		pokemon, ok := h.findWildPokemonByTile(update.Tile)
+		if !ok {
+			continue
+		}
+
+		delete(h.wildPokemons, pokemon.ID)
+		h.scheduleWildRespawnLocked(now)
+
+		log.Printf(
+			"wild pokemon captured: player=%s pokemon=%s pokemonId=%s",
+			update.ID,
+			pokemon.Species,
+			pokemon.ID,
+		)
+	}
+}
+
+func (h *worldHub) findWildPokemonByTile(tile gamemap.TilePos) (wsWildPokemon, bool) {
+	for _, pokemon := range h.wildPokemons {
+		if pokemon.Tile == tile {
+			return pokemon, true
+		}
+	}
+	return wsWildPokemon{}, false
+}
+
+func (h *worldHub) fillWildPokemonToCapLocked(snapshot gamemap.WorldSnapshot) {
+	for len(h.wildPokemons) < h.maxWildPokemon {
+		if !h.spawnOneWildPokemonLocked(snapshot) {
+			return
+		}
+	}
+}
+
+func (h *worldHub) spawnOneWildPokemonLocked(snapshot gamemap.WorldSnapshot) bool {
+	if h.maxWildPokemon <= 0 || len(h.wildSpecies) == 0 {
+		return false
+	}
+
+	candidates := h.availableWildSpawnTiles(snapshot)
+	if len(candidates) == 0 {
+		return false
+	}
+
+	tile := candidates[h.rng.Intn(len(candidates))]
+	species := h.wildSpecies[h.rng.Intn(len(h.wildSpecies))]
+	pokemonID := fmt.Sprintf("wild-%d", wildPokemonSeq.Add(1))
+
+	h.wildPokemons[pokemonID] = wsWildPokemon{
+		ID:      pokemonID,
+		Species: species,
+		Tile:    tile,
+	}
+	return true
+}
+
+func (h *worldHub) availableWildSpawnTiles(snapshot gamemap.WorldSnapshot) []gamemap.TilePos {
+	occupied := make(map[gamemap.TilePos]struct{}, len(snapshot.Occupancy)+len(h.wildPokemons))
+	for _, occ := range snapshot.Occupancy {
+		occupied[occ.Tile] = struct{}{}
+	}
+	for _, pokemon := range h.wildPokemons {
+		occupied[pokemon.Tile] = struct{}{}
+	}
+
+	candidates := make([]gamemap.TilePos, 0, h.mapState.Width*h.mapState.Height)
+	for y := 0; y < h.mapState.Height; y++ {
+		for x := 0; x < h.mapState.Width; x++ {
+			tile := gamemap.TilePos{X: x, Y: y}
+			if !h.world.Grid().IsWalkable(tile) {
+				continue
+			}
+			if _, inUse := occupied[tile]; inUse {
+				continue
+			}
+			candidates = append(candidates, tile)
+		}
+	}
+
+	return candidates
+}
+
+func (h *worldHub) scheduleWildRespawnLocked(now time.Time) {
+	if h.maxWildPokemon <= 0 {
+		return
+	}
+	due := now.Add(h.randomWildRespawnDelayLocked())
+	h.wildRespawnDue = append(h.wildRespawnDue, due)
+	sort.Slice(h.wildRespawnDue, func(i, j int) bool {
+		return h.wildRespawnDue[i].Before(h.wildRespawnDue[j])
+	})
+}
+
+func (h *worldHub) randomWildRespawnDelayLocked() time.Duration {
+	minSeconds := int(h.wildRespawnMin / time.Second)
+	maxSeconds := int(h.wildRespawnMax / time.Second)
+	if minSeconds <= 0 {
+		minSeconds = defaultWildRespawnMinSeconds
+	}
+	if maxSeconds < minSeconds {
+		maxSeconds = minSeconds
+	}
+	if maxSeconds == minSeconds {
+		return time.Duration(minSeconds) * time.Second
+	}
+	span := maxSeconds - minSeconds + 1
+	return time.Duration(minSeconds+h.rng.Intn(span)) * time.Second
+}
+
+func (h *worldHub) processDueWildRespawns(snapshot gamemap.WorldSnapshot, now time.Time) {
+	if h.maxWildPokemon <= 0 {
+		return
+	}
+	if len(h.wildRespawnDue) == 0 {
+		return
+	}
+
+	for len(h.wildRespawnDue) > 0 {
+		due := h.wildRespawnDue[0]
+		if due.After(now) {
+			return
+		}
+		if len(h.wildPokemons) >= h.maxWildPokemon {
+			return
+		}
+		if !h.spawnOneWildPokemonLocked(snapshot) {
+			return
+		}
+		h.wildRespawnDue = h.wildRespawnDue[1:]
+	}
+}
+
+func (h *worldHub) snapshotWildPokemons() []wsWildPokemon {
+	if len(h.wildPokemons) == 0 {
+		return nil
+	}
+
+	ids := make([]string, 0, len(h.wildPokemons))
+	for id := range h.wildPokemons {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+
+	pokemons := make([]wsWildPokemon, 0, len(ids))
+	for _, id := range ids {
+		pokemons = append(pokemons, h.wildPokemons[id])
+	}
+	return pokemons
 }
 
 func (h *worldHub) broadcast(msg wsServerMessage) {
@@ -337,9 +648,9 @@ func sendDirect(c *wsClient, msg wsServerMessage) {
 	enqueuePayload(c, payload)
 }
 
-// enqueuePayload creates an async send queue per client
-//  1. It decouples prodcucers from socket writes: hub logic just enqueues; writer goroutine owns actual writes.
-//  2. Prevents hub blocking on slow clients: if the client consumes slowly and pipe block, we drop the updates instead of stalling server
+// enqueuePayload creates an async send queue per client.
+// 1. It decouples producers from socket writes: hub logic just enqueues; writer goroutine owns actual writes.
+// 2. It prevents hub blocking on slow clients by dropping payloads when a client's queue is full.
 func enqueuePayload(c *wsClient, payload []byte) {
 	defer func() {
 		// Channel may be closed by hub unregister while another goroutine is reporting an error.
@@ -457,8 +768,7 @@ func makeWSHandler(hub *worldHub) http.HandlerFunc {
 			return
 		}
 
-		// Turning HTTP request to web socket handshake (conn is the new websocket)
-		// A new wsClient initialized and is registered in hub
+		// Turning HTTP request to web socket handshake (conn is the new websocket).
 		conn, err := upgrader.Upgrade(w, r, nil)
 		if err != nil {
 			log.Printf("websocket upgrade failed: %v", err)
@@ -479,8 +789,6 @@ func makeWSHandler(hub *worldHub) http.HandlerFunc {
 			_ = conn.Close()
 		}()
 
-		// A writter goroutine for each client is spawned, it writes the payload for each wsClient object to client.
-		// Writes as long the wsClient.send channel is open
 		go func() {
 			for payload := range client.send {
 				_ = conn.SetWriteDeadline(time.Now().Add(5 * time.Second))
@@ -521,6 +829,24 @@ func makeWSHandler(hub *worldHub) http.HandlerFunc {
 					client: client,
 					input:  msg.Input.mask(),
 				}
+			case "battle_invite_request":
+				hub.battleInvite <- battleInviteRequestCommand{
+					client:         client,
+					targetPlayerID: msg.TargetPlayerID,
+				}
+			case "battle_invite_response":
+				if msg.Accept == nil {
+					sendDirect(client, wsServerMessage{
+						Type:  "error",
+						Error: "world: missing accept flag for battle invite response",
+					})
+					continue
+				}
+				hub.battleInviteAnswer <- battleInviteResponseCommand{
+					client:   client,
+					inviteID: msg.InviteID,
+					accept:   *msg.Accept,
+				}
 			case "disconnect":
 				hub.disconnect <- disconnectCommand{client: client}
 				return
@@ -535,18 +861,15 @@ func makeWSHandler(hub *worldHub) http.HandlerFunc {
 }
 
 func main() {
-	// Loads environment variables and setup configuration.
 	_ = godotenv.Load()
 	cfg := loadConfig()
 	ctx := context.Background()
 
-	// Redis client object setup
 	rdb := redis.NewClient(&redis.Options{Addr: cfg.redisAddr})
 	if err := rdb.Ping(ctx).Err(); err != nil {
 		log.Printf("redis unavailable at startup: %v", err)
 	}
 
-	// Backend world map initialization.
 	var world *gamemap.AuthoritativeWorld
 	var mapState *wsMapState
 
@@ -576,15 +899,31 @@ func main() {
 		}
 		mapState = buildWSMapState(world.Grid())
 	}
-	worldGrid := world.Grid()
 
+	worldGrid := world.Grid()
 	tickInterval := time.Duration(cfg.tickMS) * time.Millisecond
 	if tickInterval <= 0 {
 		tickInterval = 50 * time.Millisecond
 	}
 
-	// Initialized a shared hub goroutine that manages all ws clients
-	hub := newWorldHub(cfg.worldID, world, mapState, tickInterval)
+	hubCfg := worldHubConfig{
+		maxWildPokemon: cfg.wildPokemonMaxActive,
+		wildRespawnMin: time.Duration(cfg.wildRespawnMinSeconds) * time.Second,
+		wildRespawnMax: time.Duration(cfg.wildRespawnMaxSeconds) * time.Second,
+		battleCreator:  newHTTPBattleCreator(cfg.battleAPIBaseURL),
+	}
+
+	if hubCfg.maxWildPokemon > 0 {
+		log.Printf(
+			"wild pokemon enabled: maxActive=%d respawnRange=[%ds,%ds]",
+			hubCfg.maxWildPokemon,
+			cfg.wildRespawnMinSeconds,
+			cfg.wildRespawnMaxSeconds,
+		)
+	}
+	log.Printf("battle invite backend API base: %s", cfg.battleAPIBaseURL)
+
+	hub := newWorldHubWithConfig(cfg.worldID, world, mapState, tickInterval, hubCfg)
 	go hub.run(ctx)
 
 	mux := http.NewServeMux()
@@ -608,7 +947,6 @@ func main() {
 		})
 	})
 
-	// Each client gets its own handler goroutine for each /ws request
 	mux.HandleFunc("/ws", makeWSHandler(hub))
 
 	addr := fmt.Sprintf(":%d", cfg.port)
