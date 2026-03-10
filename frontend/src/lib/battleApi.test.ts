@@ -1,12 +1,6 @@
 import assert from 'node:assert/strict'
-import { afterEach, describe, it } from 'node:test'
+import { describe, it } from 'node:test'
 import { getBattleWsUrl, getInventory } from './battleApi.js'
-
-const originalFetch = globalThis.fetch
-
-afterEach(() => {
-  globalThis.fetch = originalFetch
-})
 
 describe('battleApi', () => {
   it('builds websocket URL for battle stream', () => {
@@ -19,6 +13,8 @@ describe('battleApi', () => {
   })
 
   it('maps inventory payload into inventory entries', async () => {
+    const originalFetch = globalThis.fetch
+
     globalThis.fetch = (async () =>
       ({
         ok: true,
@@ -40,15 +36,19 @@ describe('battleApi', () => {
         }),
       }) as Response) as typeof fetch
 
-    const inventory = await getInventory()
+    try {
+      const inventory = await getInventory()
 
-    assert.equal(inventory.length, 1)
-    assert.equal(inventory[0]?.id, 'owned-1')
-    assert.equal(inventory[0]?.termKey, 'python')
-    assert.equal(inventory[0]?.name, 'Python')
-    assert.equal(inventory[0]?.currentHp, 112)
-    assert.equal(inventory[0]?.maxHp, 112)
-    assert.deepEqual(inventory[0]?.moves, ['Indent Strike', 'Lambda Burst'])
-    assert.equal(typeof inventory[0]?.iconPath, 'string')
+      assert.equal(inventory.length, 1)
+      assert.equal(inventory[0]?.id, 'owned-1')
+      assert.equal(inventory[0]?.termKey, 'python')
+      assert.equal(inventory[0]?.name, 'Python')
+      assert.equal(inventory[0]?.currentHp, 112)
+      assert.equal(inventory[0]?.maxHp, 112)
+      assert.deepEqual(inventory[0]?.moves, ['Indent Strike', 'Lambda Burst'])
+      assert.equal(typeof inventory[0]?.iconPath, 'string')
+    } finally {
+      globalThis.fetch = originalFetch
+    }
   })
 })
