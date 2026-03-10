@@ -393,7 +393,8 @@ func TestServiceSelectActiveTerm_WildFollowUpResolvesAfterResponse(t *testing.T)
 	created, err := service.CreateWildBattle(context.Background(), "p1", WildEncounter{
 		ID:      "enc-switch",
 		Species: "python",
-	})
+		Level:   2,
+	}, nil)
 	if err != nil {
 		t.Fatalf("create wild battle failed: %v", err)
 	}
@@ -477,7 +478,8 @@ func TestServiceSubmitMove_WildFollowUpBroadcastsSecondSnapshot(t *testing.T) {
 	created, err := service.CreateWildBattle(context.Background(), "p1", WildEncounter{
 		ID:      "enc-bcast",
 		Species: "python",
-	})
+		Level:   2,
+	}, nil)
 	if err != nil {
 		t.Fatalf("create wild battle failed: %v", err)
 	}
