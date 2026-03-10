@@ -23,6 +23,9 @@ type BattleHandlers struct {
 		SelectActiveTerm(ctx context.Context, battleID string, playerID string, termID string) (*battle.BattleState, error)
 		Forfeit(ctx context.Context, battleID string, playerID string) (*battle.BattleState, error)
 	}
+	InventoryStore interface {
+                ListOwnedTerms(ctx context.Context, userID string) ([]battle.BattleTermState, error)
+    }
 	DevMode bool
 }
 
@@ -56,10 +59,15 @@ func NewBattleHandlers(service interface {
 	SubmitMove(ctx context.Context, battleID string, playerID string, moveID string) (*battle.BattleState, error)
 	SelectActiveTerm(ctx context.Context, battleID string, playerID string, termID string) (*battle.BattleState, error)
 	Forfeit(ctx context.Context, battleID string, playerID string) (*battle.BattleState, error)
+}, inventoryStore interface {
+        ListOwnedTerms(ctx context.Context, userID string) ([]battle.BattleTermState, error)
 }, devMode bool) *BattleHandlers {
-	return &BattleHandlers{Service: service, DevMode: devMode}
+        return &BattleHandlers{
+                Service:        service,
+                InventoryStore: inventoryStore,
+                DevMode:        devMode,
+        }
 }
-
 func (h *BattleHandlers) HandleListDevBattleUsers(w http.ResponseWriter, r *http.Request) {
 	if !h.DevMode {
 		writeError(w, http.StatusForbidden, "dev battle user listing is disabled")
@@ -231,6 +239,29 @@ func (h *BattleHandlers) HandleCreateDevWildBattle(w http.ResponseWriter, r *htt
 		"battleId":  state.BattleID,
 		"status":    string(state.Status),
 		"entryType": "WILD",
+	})
+}
+
+func (h *BattleHandlers) HandleGetInventory(w http.ResponseWriter, r *http.Request) {
+	user, err := middleware.RequireAuthenticatedUser(r)
+	if err != nil {
+		writeError(w, http.StatusUnauthorized, "authentication required")
+		return
+	}
+
+	if h.InventoryStore == nil {
+		writeError(w, http.StatusInternalServerError, "inventory store is not configured")
+		return
+	}
+
+	terms, err := h.InventoryStore.ListOwnedTerms(r.Context(), user.UserID)
+	if err != nil {
+		writeBattleError(w, err)
+		return
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"terms": terms,
 	})
 }
 

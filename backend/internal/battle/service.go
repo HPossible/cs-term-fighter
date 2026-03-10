@@ -35,6 +35,10 @@ type CompletionStore interface {
 	PersistCompletion(ctx context.Context, state *BattleState, reason string) error
 }
 
+type OwnedTermGrantStore interface {
+        GrantOwnedTermByKey(ctx context.Context, userID string, termKey string) error
+}
+
 type WildEncounter struct {
 	ID      string
 	Species string
@@ -61,6 +65,7 @@ type Service struct {
 	rosterSize    int
 	eloKFactor    int
 	mu            sync.Mutex
+	ownedTermGrantStore OwnedTermGrantStore
 }
 
 type ServiceConfig struct {
@@ -71,6 +76,7 @@ type ServiceConfig struct {
 	Broadcaster   SnapshotBroadcaster
 	RosterSize    int
 	EloKFactor    int
+	OwnedTermGrantStore OwnedTermGrantStore
 }
 
 func NewService(cfg ServiceConfig) *Service {
@@ -90,6 +96,7 @@ func NewService(cfg ServiceConfig) *Service {
 		broadcaster:   cfg.Broadcaster,
 		rosterSize:    rosterSize,
 		eloKFactor:    eloK,
+		ownedTermGrantStore: cfg.OwnedTermGrantStore,
 	}
 }
 
@@ -478,6 +485,25 @@ func (s *Service) completeBattle(ctx context.Context, state *BattleState, winner
 			return err
 		}
 	}
+
+	if !isPVP && !isWildPlayerID(winnerID) && isWildPlayerID(loserID) && s.ownedTermGrantStore != nil {
+                wildSide := &state.PlayerA
+                if isWildPlayerID(state.PlayerB.PlayerID) {
+                        wildSide = &state.PlayerB
+                }
+
+                if len(wildSide.Terms) > 0 {
+                        termKey := normalizeTermKey(wildSide.Terms[0].TermKey)
+                        if termKey == "" {
+                                termKey = normalizeTermKey(wildSide.Terms[0].Name)
+                        }
+                        if termKey != "" {
+                                if err := s.ownedTermGrantStore.GrantOwnedTermByKey(ctx, winnerID, termKey); err != nil {
+                                        return err
+                                }
+                        }
+                }
+    }
 
 	state.AppendEvent("BATTLE_COMPLETED", winnerID, fmt.Sprintf("Battle complete. Winner: %s", winnerID))
 	if !isWildPlayerID(winnerID) {

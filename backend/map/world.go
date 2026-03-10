@@ -10,25 +10,11 @@ import (
 
 // AuthoritativeWorldConfig configures server-side simulation.
 // The runtime is fully tile-based, so config is intentionally minimal.
-type AuthoritativeWorldConfig struct {
-	WildPokemonMaxActive  int
-	WildPokemonRespawnMin time.Duration
-	WildPokemonRespawnMax time.Duration
-	WildPokemonRNG        *rand.Rand
-}
+type AuthoritativeWorldConfig struct{}
 
 func (c AuthoritativeWorldConfig) normalize(m *StationaryMap) (AuthoritativeWorldConfig, error) {
 	if m == nil || m.W <= 0 || m.H <= 0 {
 		return c, errors.New("world: nil map")
-	}
-	if c.WildPokemonMaxActive < 0 {
-		return c, errors.New("world: WildPokemonMaxActive must be >= 0")
-	}
-	if c.WildPokemonRespawnMin < 0 {
-		return c, errors.New("world: WildPokemonRespawnMin must be >= 0")
-	}
-	if c.WildPokemonRespawnMax < c.WildPokemonRespawnMin {
-		return c, errors.New("world: WildPokemonRespawnMax must be >= WildPokemonRespawnMin")
 	}
 	return c, nil
 }
@@ -46,13 +32,11 @@ type PlayerTickUpdate struct {
 
 // TickResult contains the authoritative state transition for a single tick.
 type TickResult struct {
-	Tick           uint64
-	DT             float64
-	UpdatedAt      time.Time
-	Updates        []PlayerTickUpdate
-	Snapshot       WorldSnapshot
-	WildEncounters []WildEncounter
-	WildPokemons   []WildPokemon
+	Tick      uint64
+	DT        float64
+	UpdatedAt time.Time
+	Updates   []PlayerTickUpdate
+	Snapshot  WorldSnapshot
 }
 
 // AuthoritativeWorld composes persistent terrain (StationaryMap) with runtime state (DynamicMap).
@@ -86,13 +70,6 @@ func NewAuthoritativeWorldFromStationaryMap(sm *StationaryMap, cfg Authoritative
 		dynamic:    NewDynamicMap(time.Now()),
 		rng:        rand.New(rand.NewSource(time.Now().UnixNano())),
 	}
-	world.dynamic.ConfigureWildPokemons(
-		cfg.WildPokemonMaxActive,
-		cfg.WildPokemonRespawnMin,
-		cfg.WildPokemonRespawnMax,
-		cfg.WildPokemonRNG,
-	)
-	world.dynamic.seedInitialWildPokemons(world.stationary.WalkableTiles())
 	return world, nil
 }
 
@@ -187,13 +164,6 @@ func (w *AuthoritativeWorld) EncounterTemplates() []EncounterTemplate {
 	return w.dynamic.Encounters()
 }
 
-// WildPokemons returns active wild pokemons on the map.
-func (w *AuthoritativeWorld) WildPokemons() []WildPokemon {
-	w.mu.RLock()
-	defer w.mu.RUnlock()
-	return w.dynamic.wildPokemonsSnapshot()
-}
-
 // Tick advances every player by dt seconds using server-authoritative movement.
 func (w *AuthoritativeWorld) Tick(dt float64) TickResult {
 	w.mu.Lock()
@@ -216,16 +186,12 @@ func (w *AuthoritativeWorld) Tick(dt float64) TickResult {
 	}
 
 	tick, updatedAt, updates, snapshot := w.dynamic.Tick(dt, step)
-	wildEncounters := w.dynamic.ProcessWildPokemons(updates, w.stationary.WalkableTiles())
-	wildPokemons := w.dynamic.wildPokemonsSnapshot()
 	return TickResult{
-		Tick:           tick,
-		DT:             dt,
-		UpdatedAt:      updatedAt,
-		Updates:        updates,
-		Snapshot:       snapshot,
-		WildEncounters: wildEncounters,
-		WildPokemons:   wildPokemons,
+		Tick:      tick,
+		DT:        dt,
+		UpdatedAt: updatedAt,
+		Updates:   updates,
+		Snapshot:  snapshot,
 	}
 }
 
@@ -238,13 +204,17 @@ func (w *AuthoritativeWorld) Run(ctx context.Context, tickInterval time.Duration
 	}
 
 	go func() {
+		// Closing channel, when the current go routine finishes
 		defer close(ch)
 
 		ticker := time.NewTicker(tickInterval)
+		// Closing channel
 		defer ticker.Stop()
 
 		dt := tickInterval.Seconds()
+		// Infinite loop
 		for {
+			// Case order doesn't matter for select statement
 			select {
 			case <-ctx.Done():
 				return
@@ -252,6 +222,7 @@ func (w *AuthoritativeWorld) Run(ctx context.Context, tickInterval time.Duration
 				res := w.Tick(dt)
 				select {
 				case ch <- res:
+				// This case occurs when channel is blocked sending result, but receives context for done from caller. Should terminate the function immedaitely
 				case <-ctx.Done():
 					return
 				}

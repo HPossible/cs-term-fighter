@@ -155,11 +155,14 @@ export function BattleScenePage() {
   }, [battleId, currentUserId])
 
   useEffect(() => {
-    if (!transitionToken || !scopedAuthoritativeBattle || !battleSocketConnected) {
+    if (!transitionToken) {
+      return
+    }
+    if (!scopedAuthoritativeBattle && !view.error) {
       return
     }
     markRouteReady(transitionToken)
-  }, [scopedAuthoritativeBattle, battleSocketConnected, markRouteReady, transitionToken])
+  }, [markRouteReady, scopedAuthoritativeBattle, transitionToken, view.error])
 
   useEffect(() => {
     notificationCursorRef.current = null
@@ -378,8 +381,22 @@ export function BattleScenePage() {
     dispatch({ type: 'ERROR_CLEAR' })
     try {
       const next = await action()
-      if (!battleSocketConnected) {
+      const shouldUseHttpFallback = !battleSocketConnected
+      if (shouldUseHttpFallback) {
         dispatch({ type: 'SNAPSHOT_RECEIVED', battle: next })
+
+        // Wild battles return the initiating action snapshot first; when socket is unavailable,
+        // fetch the latest persisted snapshot so the wild follow-up turn still appears.
+        const expectsWildFollowUp =
+          next.status === 'ONGOING' && !next.pendingSwitchFor && next.turnPlayerId.startsWith('wild:')
+        if (expectsWildFollowUp) {
+          try {
+            const latest = await getBattle(next.battleId)
+            dispatch({ type: 'SNAPSHOT_RECEIVED', battle: latest })
+          } catch {
+            // Keep primary action state visible even if follow-up refresh fails transiently.
+          }
+        }
       }
       const nextMode: BattleActionMode = rawMe && next.pendingSwitchFor === rawMe.playerId ? 'SWITCH' : 'COMMAND'
       if (notificationInProgressRef.current) {

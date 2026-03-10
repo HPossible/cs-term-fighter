@@ -1,7 +1,6 @@
 import type { GridPosition, TerrainTile, TileType, WorldConfig, WorldPlayer } from '../types/world.js'
 
 export const DEFAULT_STEP_DURATION_MS = 130
-export const WATER_STEP_DURATION_MS = 240
 
 export function tileKey(position: GridPosition): string {
   return `${position.x},${position.y}`
@@ -154,8 +153,8 @@ export function isWalkable(type: TileType): boolean {
   return type !== 'tree' && type !== 'rock'
 }
 
-export function getStepDurationMs(tileType: TileType): number {
-  return tileType === 'water' ? WATER_STEP_DURATION_MS : DEFAULT_STEP_DURATION_MS
+export function getStepDurationMs(_tileType: TileType): number {
+  return DEFAULT_STEP_DURATION_MS
 }
 
 export type CanvasPoint = { x: number; y: number }

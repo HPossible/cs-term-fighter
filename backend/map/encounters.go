@@ -27,11 +27,6 @@ type EncounterTemplate struct {
 	Moves []string
 }
 
-func loadDefaultEncountersAndSpecies() ([]EncounterTemplate, []string) {
-	templates := loadDefaultEncounterTemplates()
-	return templates, speciesFromEncounterTemplates(templates)
-}
-
 func loadDefaultEncounterTemplates() []EncounterTemplate {
 	for _, path := range defaultEncounterAssetCandidates {
 		templates, err := loadEncounterTemplatesFromFile(path)
@@ -137,25 +132,4 @@ func parseEncounterMoves(raw string) []string {
 		moves = append(moves, move)
 	}
 	return moves
-}
-
-func speciesFromEncounterTemplates(templates []EncounterTemplate) []string {
-	if len(templates) == 0 {
-		return nil
-	}
-
-	seen := make(map[string]struct{}, len(templates))
-	species := make([]string, 0, len(templates))
-	for _, template := range templates {
-		name := strings.TrimSpace(template.Name)
-		if name == "" {
-			continue
-		}
-		if _, exists := seen[name]; exists {
-			continue
-		}
-		seen[name] = struct{}{}
-		species = append(species, name)
-	}
-	return species
 }

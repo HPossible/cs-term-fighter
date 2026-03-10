@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"cs-term-fighter/backend/auth"
+	dbschema "cs-term-fighter/backend/db"
 	"encoding/json"
 	"fmt"
 	"log"
@@ -40,6 +41,9 @@ func main() {
 	if err := db.Ping(ctx); err != nil {
 		log.Fatalf("postgres ping failed: %v", err)
 	}
+	if err := dbschema.EnsureSchema(ctx, db); err != nil {
+		log.Fatalf("schema initialization failed: %v", err)
+	}
 
 	redisOpts, err := redis.ParseURL(cfg.RedisURL)
 	if err != nil {
@@ -63,13 +67,14 @@ func main() {
 		BattleStore:   battleRedisRepo,
 		PresenceStore: presenceRepo,
 		RosterStore:   termRepo,
+		OwnedTermGrantStore: userRepo,
 		CompleteStore: battleHistoryRepo,
 		Broadcaster:   hub,
-		RosterSize:    3,
+		RosterSize:    1,
 		EloKFactor:    cfg.EloKFactor,
 	})
 
-	battleHandlers := handlers.NewBattleHandlers(battleService, cfg.BattleDevMode)
+	battleHandlers := handlers.NewBattleHandlers(battleService, termRepo, cfg.BattleDevMode)
 	authHandlers := handlers.NewAuthHandlers(sessionRepo, presenceRepo)
 	wsHandler := realtime.NewBattleWSHandler(battleService, hub)
 	googleAuthHandlers := auth.NewHandlers(userRepo, sessionRepo, time.Duration(cfg.SessionTTLHours)*time.Hour)
