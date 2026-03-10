@@ -39,7 +39,7 @@ func TestNewStationaryMap_FromASCIIFile(t *testing.T) {
 	k, ok = m.TileAt(TilePos{X: 2, Y: 0})
 	require.True(t, ok)
 	assert.Equal(t, TileWater, k)
-	assert.False(t, m.IsWalkable(TilePos{X: 2, Y: 0}))
+	assert.True(t, m.IsWalkable(TilePos{X: 2, Y: 0}))
 }
 
 // Purpose: Verify TileAt returns correct tile kinds for in-bounds coordinates and rejects out-of-bounds lookups.
@@ -103,7 +103,7 @@ func TestBuildStationaryMapFromASCII_ParsesKindsAndWalkability(t *testing.T) {
 		{TilePos{X: 1, Y: 0}, TilePath, true},       // .
 		{TilePos{X: 2, Y: 0}, TileGrass, true},      // G
 		{TilePos{X: 0, Y: 1}, TileWall, false},      // #
-		{TilePos{X: 1, Y: 1}, TileWater, false},     // ~
+		{TilePos{X: 1, Y: 1}, TileWater, true},      // ~
 		{TilePos{X: 2, Y: 1}, TileHouseFloor, true}, // H
 		{TilePos{X: 2, Y: 2}, TileDoor, true},       // D
 	}
@@ -200,7 +200,7 @@ func TestBuildStationaryMapFromASCII_BuildsExpectedMap(t *testing.T) {
 	waterKind, ok := m.TileAt(TilePos{X: 25, Y: 2}) // within "~~~~" strip
 	require.True(t, ok)
 	assert.Equal(t, TileWater, waterKind)
-	assert.False(t, m.IsWalkable(TilePos{X: 25, Y: 2}))
+	assert.True(t, m.IsWalkable(TilePos{X: 25, Y: 2}))
 
 	houseKind, ok := m.TileAt(TilePos{X: 22, Y: 7}) // within house area
 	require.True(t, ok)

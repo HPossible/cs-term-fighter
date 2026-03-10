@@ -28,13 +28,13 @@ const (
 	TileWall       TileKind = iota // blocked
 	TilePath                       // walkable
 	TileGrass                      // walkable + random encounter
-	TileWater                      // blocked (unless Surf is added later)
+	TileWater                      // walkable
 	TileHouseFloor                 // walkable
 	TileDoor                       // walkable + warp trigger
 )
 
 func (k TileKind) IsWalkable() bool {
-	return k != TileWall && k != TileWater
+	return k != TileWall
 }
 
 func tileKindFromASCII(ch byte) (TileKind, error) {
@@ -61,12 +61,13 @@ func tileKindFromASCII(ch byte) (TileKind, error) {
 // StationaryMap is the static terrain persisted by the server.
 // Tiles is indexed as Tiles[y][x].
 type StationaryMap struct {
-	Name     string       `json:"name,omitempty"`
-	W        int          `json:"width"`
-	H        int          `json:"height"`
-	TileSize float64      `json:"tileSize"`
-	Walkable []bool       `json:"walkable"`
-	Tiles    [][]TileKind `json:"-"`
+	Name          string       `json:"name,omitempty"`
+	W             int          `json:"width"`
+	H             int          `json:"height"`
+	TileSize      float64      `json:"tileSize"`
+	Walkable      []bool       `json:"walkable"`
+	Tiles         [][]TileKind `json:"-"`
+	walkableTiles []TilePos
 }
 
 // NewStationaryMap builds a stationary map from an ASCII map file.
@@ -100,6 +101,7 @@ func NewStationaryMapFromDimensions(name string, width, height int, tileSize flo
 			m.setTileKind(x, y, fillKind)
 		}
 	}
+	m.rebuildWalkableTiles()
 
 	return m, nil
 }
@@ -132,12 +134,13 @@ func (m *StationaryMap) Clone() *StationaryMap {
 	}
 
 	clone := &StationaryMap{
-		Name:     m.Name,
-		W:        m.W,
-		H:        m.H,
-		TileSize: m.TileSize,
-		Walkable: append([]bool(nil), m.Walkable...),
-		Tiles:    make([][]TileKind, len(m.Tiles)),
+		Name:          m.Name,
+		W:             m.W,
+		H:             m.H,
+		TileSize:      m.TileSize,
+		Walkable:      append([]bool(nil), m.Walkable...),
+		Tiles:         make([][]TileKind, len(m.Tiles)),
+		walkableTiles: append([]TilePos(nil), m.walkableTiles...),
 	}
 
 	for y := range m.Tiles {
@@ -163,6 +166,13 @@ func (m *StationaryMap) IsWalkable(t TilePos) bool {
 	return m.Walkable[m.idx(t.X, t.Y)]
 }
 
+func (m *StationaryMap) WalkableTiles() []TilePos {
+	if m == nil || len(m.walkableTiles) == 0 {
+		return nil
+	}
+	return append([]TilePos(nil), m.walkableTiles...)
+}
+
 func (m *StationaryMap) SetWalkable(t TilePos, walkable bool) {
 	if !m.InBounds(t) {
 		return
@@ -172,11 +182,10 @@ func (m *StationaryMap) SetWalkable(t TilePos, walkable bool) {
 		if m.Tiles[t.Y][t.X] == TileWall || m.Tiles[t.Y][t.X] == TileWater {
 			m.Tiles[t.Y][t.X] = TilePath
 		}
-		return
-	}
-	if m.Tiles[t.Y][t.X].IsWalkable() {
+	} else if m.Tiles[t.Y][t.X].IsWalkable() {
 		m.Tiles[t.Y][t.X] = TileWall
 	}
+	m.rebuildWalkableTiles()
 }
 
 func (m *StationaryMap) Fill(walkable bool) {
@@ -189,6 +198,7 @@ func (m *StationaryMap) Fill(walkable bool) {
 			m.setTileKind(x, y, fillKind)
 		}
 	}
+	m.rebuildWalkableTiles()
 }
 
 func (m *StationaryMap) TileAt(t TilePos) (TileKind, bool) {
@@ -201,6 +211,22 @@ func (m *StationaryMap) TileAt(t TilePos) (TileKind, bool) {
 func (m *StationaryMap) setTileKind(x, y int, kind TileKind) {
 	m.Tiles[y][x] = kind
 	m.Walkable[m.idx(x, y)] = kind.IsWalkable()
+}
+
+func (m *StationaryMap) rebuildWalkableTiles() {
+	if m == nil {
+		return
+	}
+	tiles := make([]TilePos, 0, m.W*m.H)
+	for y := 0; y < m.H; y++ {
+		for x := 0; x < m.W; x++ {
+			if !m.Walkable[m.idx(x, y)] {
+				continue
+			}
+			tiles = append(tiles, TilePos{X: x, Y: y})
+		}
+	}
+	m.walkableTiles = tiles
 }
 
 // MoveTile attempts to move exactly one tile using the given input.
@@ -356,6 +382,7 @@ func buildStationaryMapFromParsed(name string, parsed parsedASCIIMap) (*Stationa
 			m.setTileKind(x, y, kind)
 		}
 	}
+	m.rebuildWalkableTiles()
 
 	return m, nil
 }
