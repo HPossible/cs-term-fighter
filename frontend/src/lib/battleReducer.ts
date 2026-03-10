@@ -17,11 +17,20 @@ export const initialBattleViewState: BattleViewState = {
 
 export function battleReducer(state: BattleViewState, action: BattleViewAction): BattleViewState {
   switch (action.type) {
-    case 'SNAPSHOT_RECEIVED':
+    case 'SNAPSHOT_RECEIVED': {
+      const current = state.battle
+      if (
+        current &&
+        current.battleId === action.battle.battleId &&
+        action.battle.version <= current.version
+      ) {
+        return state
+      }
       return {
         battle: action.battle,
         error: null,
       }
+    }
     case 'ERROR_SET':
       return {
         ...state,

@@ -253,15 +253,35 @@ func (s *Service) CreateWildBattle(ctx context.Context, playerID string, encount
 }
 
 func (s *Service) SubmitMove(ctx context.Context, battleID string, playerID string, moveID string) (*BattleState, error) {
-	return s.mutateBattle(ctx, battleID, func(ctx context.Context, state *BattleState) error {
+	return s.mutateBattleWithWildFollowUp(ctx, battleID, func(ctx context.Context, state *BattleState) error {
 		return s.applyMove(ctx, state, playerID, moveID)
 	})
 }
 
 func (s *Service) SelectActiveTerm(ctx context.Context, battleID string, playerID string, termID string) (*BattleState, error) {
-	return s.mutateBattle(ctx, battleID, func(ctx context.Context, state *BattleState) error {
+	return s.mutateBattleWithWildFollowUp(ctx, battleID, func(ctx context.Context, state *BattleState) error {
 		return s.selectTerm(ctx, state, playerID, termID)
 	})
+}
+
+func (s *Service) mutateBattleWithWildFollowUp(ctx context.Context, battleID string, fn func(context.Context, *BattleState) error) (*BattleState, error) {
+	primary, err := s.mutateBattle(ctx, battleID, fn)
+	if err != nil {
+		return nil, err
+	}
+
+	if shouldResolveWildTurn(primary) {
+		if _, err := s.mutateBattle(ctx, battleID, func(ctx context.Context, state *BattleState) error {
+			if !shouldResolveWildTurn(state) {
+				return nil
+			}
+			return s.maybeResolveWildTurn(ctx, state)
+		}); err != nil {
+			return nil, err
+		}
+	}
+
+	return primary, nil
 }
 
 func (s *Service) Forfeit(ctx context.Context, battleID string, playerID string) (*BattleState, error) {
@@ -354,7 +374,7 @@ func (s *Service) applyMove(ctx context.Context, state *BattleState, actorID str
 		state.Turn++
 		state.TurnPlayerID = defenderSide.PlayerID
 		state.AppendEvent("TURN_STARTED", state.TurnPlayerID, fmt.Sprintf("%s's turn", defenderSide.Username))
-		return s.maybeResolveWildTurn(ctx, state)
+		return nil
 	}
 
 	damage := CalculateDamage(attacker, defender, move)
@@ -383,7 +403,7 @@ func (s *Service) applyMove(ctx context.Context, state *BattleState, actorID str
 	state.Turn++
 	state.TurnPlayerID = defenderSide.PlayerID
 	state.AppendEvent("TURN_STARTED", state.TurnPlayerID, fmt.Sprintf("%s's turn", defenderSide.Username))
-	return s.maybeResolveWildTurn(ctx, state)
+	return nil
 }
 
 func (s *Service) selectTerm(ctx context.Context, state *BattleState, playerID string, termID string) error {
@@ -432,7 +452,7 @@ func (s *Service) selectTerm(ctx context.Context, state *BattleState, playerID s
 	state.Turn++
 	state.TurnPlayerID = defender.PlayerID
 	state.AppendEvent("TURN_STARTED", state.TurnPlayerID, fmt.Sprintf("%s's turn", defender.Username))
-	return s.maybeResolveWildTurn(ctx, state)
+	return nil
 }
 
 func (s *Service) completeBattle(ctx context.Context, state *BattleState, winnerID string, loserID string, reason string) error {
@@ -538,6 +558,10 @@ func (s *Service) maybeResolveWildTurn(ctx context.Context, state *BattleState) 
 
 func isWildPlayerID(playerID string) bool {
 	return strings.HasPrefix(playerID, "wild:")
+}
+
+func shouldResolveWildTurn(state *BattleState) bool {
+	return state.Status == BattleStatusOngoing && state.PendingSwitchFor == nil && isWildPlayerID(state.TurnPlayerID)
 }
 
 func normalizeTermKey(value string) string {

@@ -20,7 +20,7 @@ export function TeamPanel({ terms, activeTermId, disabled, onSelectTerm }: TeamP
           <strong>Switch to {term.nickname || term.name}</strong>
           <span>Lv {term.level}</span>
           <span>
-            HP {term.hp}/{term.maxHp}
+            HP {Math.round(term.hp)}/{term.maxHp}
           </span>
         </button>
       ))}

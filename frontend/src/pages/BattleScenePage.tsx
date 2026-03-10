@@ -14,12 +14,18 @@ import {
   collectEventNotifications,
   createJoinNotification,
   createLocalMoveNotification,
+  createLocalSwitchNotification,
   postTypingHoldMs,
   syncNotificationCursor,
   typingDurationMs,
   type BattleNotification,
   type BattleNotificationCursor,
 } from '../lib/battleNotification'
+import {
+  enqueueBattlePresentation,
+  releaseReadyBattlePresentations,
+  type PendingBattlePresentation,
+} from '../lib/battlePresentationQueue'
 import { forfeitBattle, getBattle, selectActiveTerm, submitMove } from '../lib/battleApi'
 import { readTransitionToken, usePageTransition } from '../lib/pageTransitionHooks'
 import { battleReducer, initialBattleViewState, resolveBattleSides } from '../lib/battleReducer'
@@ -46,8 +52,10 @@ export function BattleScenePage() {
 
   const notificationCursorRef = useRef<BattleNotificationCursor | null>(null)
   const localMoveSuppressionsRef = useRef<string[]>([])
+  const localSwitchSuppressionsRef = useRef<string[]>([])
+  const pendingLocalActionNotificationIdsRef = useRef<string[]>([])
   const localNotificationSeqRef = useRef(1)
-  const pendingPresentedBattleRef = useRef<BattleState | null>(null)
+  const pendingPresentationsRef = useRef<PendingBattlePresentation[]>([])
   const pendingActionModeRef = useRef<BattleActionMode | null>(null)
   const notificationInProgressRef = useRef(false)
   const battleMusicRef = useRef<HTMLAudioElement | null>(null)
@@ -58,6 +66,53 @@ export function BattleScenePage() {
   const animatedBattle = useAnimatedBattleHP(presentedBattle)
   const currentUserId = user?.userId ?? ''
   const worldTarget = '/world'
+
+  const queueLocalActionNotification = (item: BattleNotification) => {
+    notificationInProgressRef.current = true
+    setNotificationQueue((current) => [...current, item])
+    pendingLocalActionNotificationIdsRef.current.push(item.id)
+  }
+
+  const consumePendingLocalActionNotification = (notificationId: string) => {
+    const queue = pendingLocalActionNotificationIdsRef.current
+    const index = queue.indexOf(notificationId)
+    if (index < 0) {
+      return
+    }
+    queue.splice(index, 1)
+  }
+
+  const consumePendingLocalActionsForSnapshot = (count: number): string | null => {
+    const target = Math.max(0, Math.floor(count))
+    let firstConsumedID: string | null = null
+    for (let i = 0; i < target; i += 1) {
+      const localId = pendingLocalActionNotificationIdsRef.current.shift()
+      if (!firstConsumedID && localId) {
+        firstConsumedID = localId
+      }
+    }
+    return firstConsumedID
+  }
+
+  const releasePendingPresentations = (completedNotificationId: string | null = null) => {
+    const released = releaseReadyBattlePresentations({
+      queue: pendingPresentationsRef.current,
+      completedNotificationId,
+    })
+    pendingPresentationsRef.current = released.queue
+
+    if (released.released.length === 0) {
+      return
+    }
+
+    const next = released.released[released.released.length - 1]
+    setPresentedBattle((current) => {
+      if (current?.battleId === next.battleId && current.version === next.version) {
+        return current
+      }
+      return next
+    })
+  }
 
   useEffect(() => {
     if (!battleId) {
@@ -109,8 +164,10 @@ export function BattleScenePage() {
   useEffect(() => {
     notificationCursorRef.current = null
     localMoveSuppressionsRef.current = []
+    localSwitchSuppressionsRef.current = []
+    pendingLocalActionNotificationIdsRef.current = []
     localNotificationSeqRef.current = 1
-    pendingPresentedBattleRef.current = null
+    pendingPresentationsRef.current = []
     pendingActionModeRef.current = null
     setNotificationQueue([])
     setTypedChars(0)
@@ -135,10 +192,12 @@ export function BattleScenePage() {
       currentUserId,
       cursor,
       suppressSelfMoveNames: localMoveSuppressionsRef.current,
+      suppressSelfSwitchTermNames: localSwitchSuppressionsRef.current,
     })
 
     notificationCursorRef.current = delta.cursor
     localMoveSuppressionsRef.current = delta.remainingSuppressedSelfMoveNames
+    localSwitchSuppressionsRef.current = delta.remainingSuppressedSelfSwitchTermNames
 
     const next: BattleNotification[] = []
     if (joined.notification) {
@@ -149,29 +208,25 @@ export function BattleScenePage() {
     if (next.length > 0) {
       setNotificationQueue((current) => [...current, ...next])
     }
+
+    const consumedLocalNotificationId = consumePendingLocalActionsForSnapshot(delta.consumedSuppressedSelfActionCount)
+    const releaseOnNotificationId = consumedLocalNotificationId ?? delta.actionNotificationId
+
+    pendingPresentationsRef.current = enqueueBattlePresentation(pendingPresentationsRef.current, {
+      battle: scopedAuthoritativeBattle,
+      releaseOnNotificationId,
+    })
+
+    releasePendingPresentations()
   }, [scopedAuthoritativeBattle, currentUserId])
 
   useEffect(() => {
-    if (!scopedAuthoritativeBattle) {
-      pendingPresentedBattleRef.current = null
-      setPresentedBattle(null)
+    if (scopedAuthoritativeBattle) {
       return
     }
-
-    if (notificationInProgress) {
-      pendingPresentedBattleRef.current = scopedAuthoritativeBattle
-      return
-    }
-
-    setPresentedBattle((current) => {
-      const next = pendingPresentedBattleRef.current ?? scopedAuthoritativeBattle
-      pendingPresentedBattleRef.current = null
-      if (current?.battleId === next.battleId && current.version === next.version) {
-        return current
-      }
-      return next
-    })
-  }, [scopedAuthoritativeBattle, notificationInProgress])
+    pendingPresentationsRef.current = []
+    setPresentedBattle(null)
+  }, [scopedAuthoritativeBattle])
 
   useEffect(() => {
     setTypedChars(0)
@@ -214,12 +269,15 @@ export function BattleScenePage() {
 
     const holdMs = postTypingHoldMs(activeNotification.text, activeNotification.blocking)
     const timerId = window.setTimeout(() => {
+      const completedNotificationId = activeNotification.id
+      consumePendingLocalActionNotification(completedNotificationId)
       setNotificationQueue((current) => {
         if (current.length === 0) {
           return current
         }
         return current.slice(1)
       })
+      releasePendingPresentations(completedNotificationId)
       setTypedChars(0)
     }, holdMs)
 
@@ -315,12 +373,14 @@ export function BattleScenePage() {
     pendingActionModeRef.current = null
   }, [notificationInProgress])
 
-  const runAction = async (action: () => Promise<BattleState>) => {
+  const runAction = async (action: () => Promise<BattleState>, onError?: () => void) => {
     setBusy(true)
     dispatch({ type: 'ERROR_CLEAR' })
     try {
       const next = await action()
-      dispatch({ type: 'SNAPSHOT_RECEIVED', battle: next })
+      if (!battleSocketConnected) {
+        dispatch({ type: 'SNAPSHOT_RECEIVED', battle: next })
+      }
       const nextMode: BattleActionMode = rawMe && next.pendingSwitchFor === rawMe.playerId ? 'SWITCH' : 'COMMAND'
       if (notificationInProgressRef.current) {
         pendingActionModeRef.current = nextMode
@@ -328,6 +388,7 @@ export function BattleScenePage() {
         setActionMode(nextMode)
       }
     } catch (err) {
+      onError?.()
       dispatch({ type: 'ERROR_SET', message: err instanceof Error ? err.message : 'Action failed' })
     } finally {
       setBusy(false)
@@ -438,13 +499,15 @@ export function BattleScenePage() {
                         const moveName = move?.name ?? 'an ability'
                         const seq = localNotificationSeqRef.current
                         localNotificationSeqRef.current += 1
-                        notificationInProgressRef.current = true
-                        setNotificationQueue((current) => [
-                          ...current,
-                          createLocalMoveNotification(moveName, `${scopedAuthoritativeBattle.battleId}:${seq}`),
-                        ])
+                        const localNotification = createLocalMoveNotification(
+                          moveName,
+                          `${scopedAuthoritativeBattle.battleId}:${seq}`,
+                        )
+                        queueLocalActionNotification(localNotification)
                         localMoveSuppressionsRef.current.push(moveName)
-                        void runAction(() => submitMove(scopedAuthoritativeBattle.battleId, moveId))
+                        void runAction(() => submitMove(scopedAuthoritativeBattle.battleId, moveId), () => {
+                          localMoveSuppressionsRef.current.pop()
+                        })
                       }}
                       onBack={() => setActionMode('COMMAND')}
                     />
@@ -464,7 +527,19 @@ export function BattleScenePage() {
                       forceMode={Boolean(presentedNeedsSwitch)}
                       onSelectTerm={(termId) => {
                         if (!rawMe || !scopedAuthoritativeBattle) return
-                        void runAction(() => selectActiveTerm(scopedAuthoritativeBattle.battleId, termId))
+                        const term = rawMe.terms.find((entry) => entry.ownedTermId === termId)
+                        const termName = term?.name ?? 'a term'
+                        const seq = localNotificationSeqRef.current
+                        localNotificationSeqRef.current += 1
+                        const localNotification = createLocalSwitchNotification(
+                          termName,
+                          `${scopedAuthoritativeBattle.battleId}:${seq}`,
+                        )
+                        queueLocalActionNotification(localNotification)
+                        localSwitchSuppressionsRef.current.push(termName)
+                        void runAction(() => selectActiveTerm(scopedAuthoritativeBattle.battleId, termId), () => {
+                          localSwitchSuppressionsRef.current.pop()
+                        })
                       }}
                       onBack={() => setActionMode('COMMAND')}
                     />

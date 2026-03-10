@@ -14,7 +14,11 @@ function hpPercent(term: BattleTermState): number {
   if (term.maxHp <= 0) {
     return 0
   }
-  return Math.max(0, Math.min(100, Math.round((term.hp / term.maxHp) * 100)))
+  return Math.max(0, Math.min(100, (term.hp / term.maxHp) * 100))
+}
+
+function displayHp(value: number): number {
+  return Math.max(0, Math.round(value))
 }
 
 function renderHud(side: BattleSideState | null, term: BattleTermState | null, tone: 'self' | 'opponent') {
@@ -41,7 +45,7 @@ function renderHud(side: BattleSideState | null, term: BattleTermState | null, t
         </div>
       </div>
       <p className="battle-hud-sub">
-        {term.hp}/{term.maxHp}
+        {displayHp(term.hp)}/{term.maxHp}
       </p>
     </div>
   )
