@@ -3,7 +3,9 @@ import type { BattleEvent, BattleState } from '../types/battle.js'
 export type BattleNotificationKind =
   | 'join'
   | 'local_move'
+  | 'local_switch'
   | 'enemy_move'
+  | 'enemy_switch'
   | 'faint'
   | 'switch_required'
   | 'battle_result'
@@ -64,6 +66,12 @@ function messageFaintedTermName(message: string): string {
   return trimmed
 }
 
+function messageSwitchedTermName(message: string): string {
+  const trimmed = message.trim()
+  const match = / switched to (.+)$/i.exec(trimmed)
+  return (match?.[1] ?? trimmed).trim()
+}
+
 function resolveSideUsername(battle: BattleState, playerId: string): string {
   if (battle.playerA.playerId === playerId) {
     return battle.playerA.username
@@ -72,6 +80,17 @@ function resolveSideUsername(battle: BattleState, playerId: string): string {
     return battle.playerB.username
   }
   return 'Opponent'
+}
+
+function actorActionLabel(battle: BattleState, actorPlayerId: string): string {
+  if (!isWildPlayer(actorPlayerId)) {
+    return 'Opponent'
+  }
+  const resolved = resolveSideUsername(battle, actorPlayerId).trim()
+  if (/^wild\b/i.test(resolved)) {
+    return resolved
+  }
+  return `Wild ${resolved}`
 }
 
 function winnerMessage(battle: BattleState, currentUserId: string): string {
@@ -153,20 +172,37 @@ export function createLocalMoveNotification(moveName: string, idSeed: string): B
   }
 }
 
+export function createLocalSwitchNotification(termName: string, idSeed: string): BattleNotification {
+  const safeTerm = termName.trim() || 'a term'
+  return {
+    id: `local-switch:${idSeed}`,
+    text: `You switch to ${safeTerm}!`,
+    kind: 'local_switch',
+    blocking: true,
+  }
+}
+
 export function collectEventNotifications(params: {
   battle: BattleState
   currentUserId: string
   cursor: BattleNotificationCursor
   suppressSelfMoveNames?: string[]
+  suppressSelfSwitchTermNames?: string[]
 }): {
   cursor: BattleNotificationCursor
   notifications: BattleNotification[]
   remainingSuppressedSelfMoveNames: string[]
+  remainingSuppressedSelfSwitchTermNames: string[]
+  consumedSuppressedSelfActionCount: number
+  actionNotificationId: string | null
 } {
   const { battle, currentUserId } = params
   const cursor = syncNotificationCursor(params.cursor, battle)
-  const suppressions = [...(params.suppressSelfMoveNames ?? [])]
+  const moveSuppressions = [...(params.suppressSelfMoveNames ?? [])]
+  const switchSuppressions = [...(params.suppressSelfSwitchTermNames ?? [])]
   const notifications: BattleNotification[] = []
+  let consumedSuppressedSelfActionCount = 0
+  let actionNotificationId: string | null = null
 
   for (let i = cursor.nextEventIndex; i < battle.events.length; i += 1) {
     const event = battle.events[i]
@@ -177,14 +213,15 @@ export function collectEventNotifications(params: {
       const moveName = messageMoveName(event.message) || 'an ability'
 
       if (actor === currentUserId) {
-        if (suppressions.length > 0 && suppressions[0].toLowerCase() === moveName.toLowerCase()) {
-          suppressions.shift()
+        if (moveSuppressions.length > 0) {
+          moveSuppressions.shift()
+          consumedSuppressedSelfActionCount += 1
         }
         continue
       }
 
       if (actor && actor.length > 0) {
-        const label = isWildPlayer(actor) ? `Wild ${resolveSideUsername(battle, actor)}` : 'Opponent'
+        const label = actorActionLabel(battle, actor)
         notifications.push({
           id: `enemy-move:${key}`,
           text: `${label} used ${moveName}!`,
@@ -192,6 +229,64 @@ export function collectEventNotifications(params: {
           blocking: true,
           sourceEventKey: key,
         })
+        if (!actionNotificationId) {
+          actionNotificationId = `enemy-move:${key}`
+        }
+      }
+      continue
+    }
+
+    if (event.type === 'MOVE_MISSED') {
+      const actor = event.actorPlayerId
+      const trimmed = event.message.trim()
+      const text = trimmed.length === 0 ? 'Move missed!' : trimmed.endsWith('!') ? trimmed : `${trimmed}!`
+      notifications.push({
+        id: `move-missed:${key}`,
+        text,
+        kind: actor === currentUserId ? 'local_move' : 'enemy_move',
+        blocking: true,
+        sourceEventKey: key,
+      })
+      continue
+    }
+
+    if (event.type === 'TERM_SWITCHED') {
+      const actor = event.actorPlayerId
+      const termName = messageSwitchedTermName(event.message)
+
+      if (actor === currentUserId) {
+        if (switchSuppressions.length > 0) {
+          switchSuppressions.shift()
+          consumedSuppressedSelfActionCount += 1
+          continue
+        }
+        const id = `self-switch:${key}`
+        notifications.push({
+          id,
+          text: `You switched to ${termName}!`,
+          kind: 'local_switch',
+          blocking: true,
+          sourceEventKey: key,
+        })
+        if (!actionNotificationId) {
+          actionNotificationId = id
+        }
+        continue
+      }
+
+      if (actor && actor.length > 0) {
+        const label = actorActionLabel(battle, actor)
+        const id = `enemy-switch:${key}`
+        notifications.push({
+          id,
+          text: `${label} switched to ${termName}!`,
+          kind: 'enemy_switch',
+          blocking: true,
+          sourceEventKey: key,
+        })
+        if (!actionNotificationId) {
+          actionNotificationId = id
+        }
       }
       continue
     }
@@ -237,7 +332,10 @@ export function collectEventNotifications(params: {
       nextEventIndex: battle.events.length,
     },
     notifications,
-    remainingSuppressedSelfMoveNames: suppressions,
+    remainingSuppressedSelfMoveNames: moveSuppressions,
+    remainingSuppressedSelfSwitchTermNames: switchSuppressions,
+    consumedSuppressedSelfActionCount,
+    actionNotificationId,
   }
 }
 

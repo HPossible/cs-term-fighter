@@ -12,10 +12,16 @@ import (
 
 type fakeService struct{}
 
-func (fakeService) CreateBattle(_ context.Context, _, _ string) (*battle.BattleState, error) {
+type fakeInventoryStore struct{}
+
+func (fakeInventoryStore) ListOwnedTerms(_ context.Context, _ string) ([]battle.BattleTermState, error) {
+	return []battle.BattleTermState{}, nil
+}
+
+func (fakeService) CreateBattle(_ context.Context, _, _ string, _ []string, _ []string) (*battle.BattleState, error) {
 	return &battle.BattleState{BattleID: "b1", Status: battle.BattleStatusOngoing}, nil
 }
-func (fakeService) CreateWildBattle(_ context.Context, _ string, _ battle.WildEncounter) (*battle.BattleState, error) {
+func (fakeService) CreateWildBattle(_ context.Context, _ string, _ battle.WildEncounter, _ []string) (*battle.BattleState, error) {
 	return &battle.BattleState{BattleID: "bw1", Status: battle.BattleStatusOngoing}, nil
 }
 func (fakeService) ListDevBattleUsers(_ context.Context, _ int) ([]battle.BattleReadyUser, error) {
@@ -37,7 +43,7 @@ func (fakeService) Forfeit(_ context.Context, _, _ string) (*battle.BattleState,
 }
 
 func TestHandleCreateDevBattleDisabled(t *testing.T) {
-	h := NewBattleHandlers(fakeService{}, false)
+	h := NewBattleHandlers(fakeService{}, fakeInventoryStore{}, false)
 	req := httptest.NewRequest(http.MethodPost, "/api/dev/battles", strings.NewReader(`{"playerAId":"a","playerBId":"b"}`))
 	rec := httptest.NewRecorder()
 
@@ -49,7 +55,7 @@ func TestHandleCreateDevBattleDisabled(t *testing.T) {
 }
 
 func TestHandleSubmitActionInvalidType(t *testing.T) {
-	h := NewBattleHandlers(fakeService{}, true)
+	h := NewBattleHandlers(fakeService{}, fakeInventoryStore{}, true)
 	req := httptest.NewRequest(http.MethodPost, "/api/battles/x/actions", strings.NewReader(`{"playerId":"a","actionType":"ITEM","moveId":"m"}`))
 	req.SetPathValue("battleId", "x")
 	rec := httptest.NewRecorder()
@@ -62,7 +68,7 @@ func TestHandleSubmitActionInvalidType(t *testing.T) {
 }
 
 func TestHandleCreateDevWildBattle(t *testing.T) {
-	h := NewBattleHandlers(fakeService{}, true)
+	h := NewBattleHandlers(fakeService{}, fakeInventoryStore{}, true)
 	req := httptest.NewRequest(http.MethodPost, "/api/dev/wild-battles", strings.NewReader(`{"encounterId":"enc-1","species":"python"}`))
 	rec := httptest.NewRecorder()
 
@@ -74,7 +80,7 @@ func TestHandleCreateDevWildBattle(t *testing.T) {
 }
 
 func TestHandleListDevBattleUsersDisabled(t *testing.T) {
-	h := NewBattleHandlers(fakeService{}, false)
+	h := NewBattleHandlers(fakeService{}, fakeInventoryStore{}, false)
 	req := httptest.NewRequest(http.MethodGet, "/api/dev/battle-users", nil)
 	rec := httptest.NewRecorder()
 
@@ -86,7 +92,7 @@ func TestHandleListDevBattleUsersDisabled(t *testing.T) {
 }
 
 func TestHandleListDevBattleUsers(t *testing.T) {
-	h := NewBattleHandlers(fakeService{}, true)
+	h := NewBattleHandlers(fakeService{}, fakeInventoryStore{}, true)
 	req := httptest.NewRequest(http.MethodGet, "/api/dev/battle-users?limit=5", nil)
 	rec := httptest.NewRecorder()
 
@@ -101,7 +107,7 @@ func TestHandleListDevBattleUsers(t *testing.T) {
 }
 
 func TestHandleSubmitActionRequiresAuth(t *testing.T) {
-	h := NewBattleHandlers(fakeService{}, true)
+	h := NewBattleHandlers(fakeService{}, fakeInventoryStore{}, true)
 	req := httptest.NewRequest(http.MethodPost, "/api/battles/x/actions", strings.NewReader(`{"actionType":"MOVE","moveId":"m"}`))
 	req.SetPathValue("battleId", "x")
 	rec := httptest.NewRecorder()

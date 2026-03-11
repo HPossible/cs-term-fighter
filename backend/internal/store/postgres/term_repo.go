@@ -7,6 +7,7 @@ import (
 
 	"cs-term-fighter/backend/internal/battle"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -18,7 +19,7 @@ func NewTermRepo(db *pgxpool.Pool) *TermRepo {
 	return &TermRepo{db: db}
 }
 
-func (r *TermRepo) LoadBattleSide(ctx context.Context, userID string, limit int) (battle.BattleSideState, error) {
+func (r *TermRepo) LoadBattleSide(ctx context.Context, userID string, limit int, selectedTermIDs []string) (battle.BattleSideState, error) {
 	userID = strings.TrimSpace(userID)
 	if userID == "" {
 		return battle.BattleSideState{}, battle.NewError(http.StatusBadRequest, "user id is required")
@@ -27,29 +28,79 @@ func (r *TermRepo) LoadBattleSide(ctx context.Context, userID string, limit int)
 		return battle.BattleSideState{}, battle.NewError(http.StatusBadRequest, "invalid user id")
 	}
 
-	rows, err := r.db.Query(ctx, `
-		SELECT
-			u.username,
-			u.elo,
-			ot.id::text AS owned_id,
-			td.name,
-			COALESCE(ot.nickname, ''),
-			COALESCE(td.term_key, ''),
-			COALESCE(td.rarity, ''),
-			COALESCE(to_jsonb(td)->>'image_url', ''),
-			ot.level,
-			ot.xp,
-			GREATEST(ot.current_hp, 0) AS hp,
-			GREATEST(ot.max_hp, 1) AS max_hp,
-			GREATEST(ot.power, 1) AS power,
-			td.moves
-		FROM users u
-		JOIN owned_terms ot ON ot.user_id = u.id
-		JOIN term_definitions td ON td.id = ot.term_definition_id
-		WHERE u.id = $1
-		ORDER BY ot.created_at ASC
-		LIMIT $2
-	`, userID, limit)
+	if limit <= 0 {
+		limit = 1
+	}
+
+	normalizedSelected := make([]string, 0, len(selectedTermIDs))
+	seenSelected := make(map[string]struct{}, len(selectedTermIDs))
+	for _, termID := range selectedTermIDs {
+		termID = strings.TrimSpace(termID)
+		if termID == "" {
+			continue
+		}
+		if _, err := uuid.Parse(termID); err != nil {
+			return battle.BattleSideState{}, battle.NewError(http.StatusBadRequest, "invalid selected term id")
+		}
+		if _, exists := seenSelected[termID]; exists {
+			continue
+		}
+		seenSelected[termID] = struct{}{}
+		normalizedSelected = append(normalizedSelected, termID)
+	}
+
+	var rows pgx.Rows
+	var err error
+	if len(normalizedSelected) > 0 {
+		rows, err = r.db.Query(ctx, `
+			SELECT
+				u.username,
+				u.elo,
+				ot.id::text AS owned_id,
+				td.name,
+				COALESCE(ot.nickname, ''),
+				COALESCE(td.term_key, ''),
+				COALESCE(td.rarity, ''),
+				COALESCE(to_jsonb(td)->>'image_url', ''),
+				ot.level,
+				ot.xp,
+				GREATEST(ot.current_hp, 0) AS hp,
+				GREATEST(ot.max_hp, 1) AS max_hp,
+				GREATEST(ot.power, 1) AS power,
+				td.moves
+			FROM users u
+			JOIN owned_terms ot ON ot.user_id = u.id
+			JOIN term_definitions td ON td.id = ot.term_definition_id
+			WHERE u.id = $1
+			  AND ot.id::text = ANY($2::text[])
+			ORDER BY array_position($2::text[], ot.id::text), ot.created_at ASC
+			LIMIT $3
+		`, userID, normalizedSelected, limit)
+	} else {
+		rows, err = r.db.Query(ctx, `
+			SELECT
+				u.username,
+				u.elo,
+				ot.id::text AS owned_id,
+				td.name,
+				COALESCE(ot.nickname, ''),
+				COALESCE(td.term_key, ''),
+				COALESCE(td.rarity, ''),
+				COALESCE(to_jsonb(td)->>'image_url', ''),
+				ot.level,
+				ot.xp,
+				GREATEST(ot.current_hp, 0) AS hp,
+				GREATEST(ot.max_hp, 1) AS max_hp,
+				GREATEST(ot.power, 1) AS power,
+				td.moves
+			FROM users u
+			JOIN owned_terms ot ON ot.user_id = u.id
+			JOIN term_definitions td ON td.id = ot.term_definition_id
+			WHERE u.id = $1
+			ORDER BY ot.created_at ASC
+			LIMIT $2
+		`, userID, limit)
+	}
 	if err != nil {
 		return battle.BattleSideState{}, err
 	}
@@ -96,6 +147,10 @@ func (r *TermRepo) LoadBattleSide(ctx context.Context, userID string, limit int)
 			return battle.BattleSideState{}, err
 		}
 
+		level = battle.ClampLevel(level)
+		xp = battle.ClampXP(xp)
+		moves := battle.ScaleMovesForLevel(ownedID, level, battle.DecodeMoves(movesRaw))
+
 		side.Username = username
 		side.StartingElo = elo
 		side.CurrentElo = elo
@@ -112,7 +167,7 @@ func (r *TermRepo) LoadBattleSide(ctx context.Context, userID string, limit int)
 			MaxHP:       maxHP,
 			Power:       power,
 			Fainted:     hp <= 0,
-			Moves:       battle.DecodeMoves(movesRaw),
+			Moves:       moves,
 		})
 	}
 	if err := rows.Err(); err != nil {
@@ -169,4 +224,95 @@ func (r *TermRepo) ListBattleReadyUsers(ctx context.Context, minTerms int, limit
 		return nil, err
 	}
 	return users, nil
+}
+
+func (r *TermRepo) ListOwnedTerms(ctx context.Context, userID string) ([]battle.BattleTermState, error) {
+	userID = strings.TrimSpace(userID)
+	if userID == "" {
+		return nil, battle.NewError(http.StatusBadRequest, "user id is required")
+	}
+	if _, err := uuid.Parse(userID); err != nil {
+		return nil, battle.NewError(http.StatusBadRequest, "invalid user id")
+	}
+
+	rows, err := r.db.Query(ctx, `
+		SELECT
+			ot.id::text AS owned_id,
+			td.name,
+			COALESCE(ot.nickname, ''),
+			COALESCE(td.term_key, ''),
+			COALESCE(td.rarity, ''),
+			COALESCE(to_jsonb(td)->>'image_url', ''),
+			ot.level,
+			ot.xp,
+			GREATEST(ot.current_hp, 0) AS hp,
+			GREATEST(ot.max_hp, 1) AS max_hp,
+			GREATEST(ot.power, 1) AS power,
+			td.moves
+		FROM owned_terms ot
+		JOIN term_definitions td ON td.id = ot.term_definition_id
+		WHERE ot.user_id = $1
+		ORDER BY ot.created_at ASC
+	`, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	terms := make([]battle.BattleTermState, 0)
+	for rows.Next() {
+		var ownedID string
+		var name string
+		var nickname string
+		var termKey string
+		var rarity string
+		var imageURL string
+		var level int
+		var xp int
+		var hp int
+		var maxHP int
+		var power int
+		var movesRaw []byte
+
+		if err := rows.Scan(
+			&ownedID,
+			&name,
+			&nickname,
+			&termKey,
+			&rarity,
+			&imageURL,
+			&level,
+			&xp,
+			&hp,
+			&maxHP,
+			&power,
+			&movesRaw,
+		); err != nil {
+			return nil, err
+		}
+
+		level = battle.ClampLevel(level)
+		xp = battle.ClampXP(xp)
+
+		terms = append(terms, battle.BattleTermState{
+			OwnedTermID: ownedID,
+			Name:        name,
+			Nickname:    nickname,
+			TermKey:     termKey,
+			Rarity:      rarity,
+			ImageURL:    imageURL,
+			Level:       level,
+			XP:          xp,
+			HP:          hp,
+			MaxHP:       maxHP,
+			Power:       power,
+			Fainted:     hp <= 0,
+			Moves:       battle.ScaleMovesForLevel(ownedID, level, battle.DecodeMoves(movesRaw)),
+		})
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
+	return terms, nil
 }

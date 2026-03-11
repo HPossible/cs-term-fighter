@@ -84,6 +84,14 @@ describe('animatedBattleHp', () => {
     assert.ok(retargeted >= 0)
   })
 
+  it('uses linear per-second velocity for hp loss until target clamp', () => {
+    const stepped = stepAnimatedHp(80, 20, 0.25)
+    assert.equal(stepped, 62)
+
+    const clamped = stepAnimatedHp(80, 79, 0.25)
+    assert.equal(clamped, 79)
+  })
+
   it('builds a cloned battle with animated hp overrides', () => {
     const aKey = termAnimationKey('p1', sampleBattle.playerA.terms[0], 0)
     const bKey = termAnimationKey('p2', sampleBattle.playerB.terms[0], 0)
@@ -95,7 +103,7 @@ describe('animatedBattleHp', () => {
 
     assert.ok(display)
     assert.notEqual(display, sampleBattle)
-    assert.equal(display?.playerA.terms[0].hp, 47)
+    assert.equal(display?.playerA.terms[0].hp, 47.4)
     assert.equal(display?.playerB.terms[0].hp, 0)
     assert.equal(sampleBattle.playerA.terms[0].hp, 80)
     assert.equal(sampleBattle.playerB.terms[0].hp, 66)

@@ -40,6 +40,8 @@ type battleInvite struct {
 	ID           string
 	FromPlayerID string
 	ToPlayerID   string
+	FromTermIDs  []string
+	ToTermIDs    []string
 	CreatedAt    time.Time
 	ExpiresAt    time.Time
 	Status       battleInviteStatus
@@ -48,12 +50,14 @@ type battleInvite struct {
 type battleInviteRequestCommand struct {
 	client         *wsClient
 	targetPlayerID string
+	selectedTermIDs []string
 }
 
 type battleInviteResponseCommand struct {
-	client   *wsClient
-	inviteID string
-	accept   bool
+	client          *wsClient
+	inviteID        string
+	accept          bool
+	selectedTermIDs []string
 }
 
 type battleInviteCreatedCommand struct {
@@ -63,7 +67,7 @@ type battleInviteCreatedCommand struct {
 }
 
 type battleCreator interface {
-	CreateBattle(ctx context.Context, playerAID string, playerBID string) (string, error)
+	CreateBattle(ctx context.Context, playerAID string, playerBID string, playerATermIDs []string, playerBTermIDs []string) (string, error)
 }
 
 type httpBattleCreator struct {
@@ -84,10 +88,12 @@ func newHTTPBattleCreator(baseURL string) battleCreator {
 	}
 }
 
-func (c *httpBattleCreator) CreateBattle(ctx context.Context, playerAID string, playerBID string) (string, error) {
-	payload, err := json.Marshal(map[string]string{
-		"playerAId": playerAID,
-		"playerBId": playerBID,
+func (c *httpBattleCreator) CreateBattle(ctx context.Context, playerAID string, playerBID string, playerATermIDs []string, playerBTermIDs []string) (string, error) {
+	payload, err := json.Marshal(map[string]any{
+		"playerAId":     playerAID,
+		"playerBId":     playerBID,
+		"playerATermIds": playerATermIDs,
+		"playerBTermIds": playerBTermIDs,
 	})
 	if err != nil {
 		return "", err
@@ -131,6 +137,7 @@ func (c *httpBattleCreator) CreateBattle(ctx context.Context, playerAID string, 
 func (h *worldHub) handleBattleInviteRequest(cmd battleInviteRequestCommand) {
 	inviterID := strings.TrimSpace(cmd.client.playerID)
 	targetID := strings.TrimSpace(cmd.targetPlayerID)
+	selectedTermIDs := normalizeSelectedTermIDs(cmd.selectedTermIDs)
 	if inviterID == "" {
 		h.sendBattleInviteFailure(cmd.client, "", "world: player not registered")
 		return
@@ -172,6 +179,7 @@ func (h *worldHub) handleBattleInviteRequest(cmd battleInviteRequestCommand) {
 		ID:           inviteID,
 		FromPlayerID: inviterID,
 		ToPlayerID:   targetID,
+		FromTermIDs:  selectedTermIDs,
 		CreatedAt:    now,
 		ExpiresAt:    now.Add(battleInviteTTL),
 		Status:       battleInvitePending,
@@ -244,6 +252,11 @@ func (h *worldHub) handleBattleInviteResponse(cmd battleInviteResponseCommand) {
 		return
 	}
 
+	selectedTermIDs := normalizeSelectedTermIDs(cmd.selectedTermIDs)
+	if len(selectedTermIDs) > 0 {
+		invite.ToTermIDs = selectedTermIDs
+	}
+
 	if h.battleCreator == nil {
 		h.sendInviteFailedToParticipants(invite, "world: battle creation service is unavailable")
 		h.clearInvite(inviteID)
@@ -256,7 +269,7 @@ func (h *worldHub) handleBattleInviteResponse(cmd battleInviteResponseCommand) {
 	go func(inv battleInvite) {
 		ctx, cancel := context.WithTimeout(context.Background(), battleCreateTimeout)
 		defer cancel()
-		battleID, err := h.battleCreator.CreateBattle(ctx, inv.FromPlayerID, inv.ToPlayerID)
+		battleID, err := h.battleCreator.CreateBattle(ctx, inv.FromPlayerID, inv.ToPlayerID, inv.FromTermIDs, inv.ToTermIDs)
 		h.battleCreated <- battleInviteCreatedCommand{
 			inviteID: inv.ID,
 			battleID: strings.TrimSpace(battleID),
@@ -415,4 +428,24 @@ func (h *worldHub) playersInBattleRange(playerAID string, playerBID string) bool
 
 func isBattleEligiblePlayerID(playerID string) bool {
 	return uuidLikePattern.MatchString(strings.TrimSpace(playerID))
+}
+
+func normalizeSelectedTermIDs(raw []string) []string {
+	if len(raw) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(raw))
+	seen := make(map[string]struct{}, len(raw))
+	for _, termID := range raw {
+		termID = strings.TrimSpace(termID)
+		if termID == "" {
+			continue
+		}
+		if _, ok := seen[termID]; ok {
+			continue
+		}
+		seen[termID] = struct{}{}
+		out = append(out, termID)
+	}
+	return out
 }

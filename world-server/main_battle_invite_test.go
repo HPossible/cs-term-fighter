@@ -21,12 +21,16 @@ type fakeBattleCreator struct {
 	calls    int
 	lastA    string
 	lastB    string
+	lastATerms []string
+	lastBTerms []string
 }
 
-func (f *fakeBattleCreator) CreateBattle(_ context.Context, playerAID string, playerBID string) (string, error) {
+func (f *fakeBattleCreator) CreateBattle(_ context.Context, playerAID string, playerBID string, playerATermIDs []string, playerBTermIDs []string) (string, error) {
 	f.calls++
 	f.lastA = playerAID
 	f.lastB = playerBID
+	f.lastATerms = append([]string(nil), playerATermIDs...)
+	f.lastBTerms = append([]string(nil), playerBTermIDs...)
 	return f.battleID, f.err
 }
 
@@ -62,7 +66,11 @@ func TestWorldHub_BattleInviteRejectNotifiesInviter(t *testing.T) {
 	creator := &fakeBattleCreator{battleID: "battle-2"}
 	hub, aClient, bClient := setupInviteHub(t, now, creator)
 
-	hub.handleBattleInviteRequest(battleInviteRequestCommand{client: aClient, targetPlayerID: testPlayerBID})
+	hub.handleBattleInviteRequest(battleInviteRequestCommand{
+		client:          aClient,
+		targetPlayerID:  testPlayerBID,
+		selectedTermIDs: []string{"term-a1", "term-a2"},
+	})
 	inviteID := hub.pendingInvite[testPlayerAID]
 	_ = mustReadWSMessage(t, aClient)
 	_ = mustReadWSMessage(t, bClient)
@@ -87,15 +95,20 @@ func TestWorldHub_BattleInviteAcceptCreatesBattleAndNotifiesBoth(t *testing.T) {
 	creator := &fakeBattleCreator{battleID: "battle-accepted"}
 	hub, aClient, bClient := setupInviteHub(t, now, creator)
 
-	hub.handleBattleInviteRequest(battleInviteRequestCommand{client: aClient, targetPlayerID: testPlayerBID})
+	hub.handleBattleInviteRequest(battleInviteRequestCommand{
+		client:          aClient,
+		targetPlayerID:  testPlayerBID,
+		selectedTermIDs: []string{"term-a1", "term-a2"},
+	})
 	inviteID := hub.pendingInvite[testPlayerAID]
 	_ = mustReadWSMessage(t, aClient)
 	_ = mustReadWSMessage(t, bClient)
 
 	hub.handleBattleInviteResponse(battleInviteResponseCommand{
-		client:   bClient,
-		inviteID: inviteID,
-		accept:   true,
+		client:          bClient,
+		inviteID:        inviteID,
+		accept:          true,
+		selectedTermIDs: []string{"term-b1"},
 	})
 
 	var created battleInviteCreatedCommand
@@ -119,6 +132,12 @@ func TestWorldHub_BattleInviteAcceptCreatesBattleAndNotifiesBoth(t *testing.T) {
 	}
 	if creator.lastA != testPlayerAID || creator.lastB != testPlayerBID {
 		t.Fatalf("unexpected battle creation args: %s vs %s", creator.lastA, creator.lastB)
+	}
+	if len(creator.lastATerms) != 2 || creator.lastATerms[0] != "term-a1" || creator.lastATerms[1] != "term-a2" {
+		t.Fatalf("unexpected player A term ids: %#v", creator.lastATerms)
+	}
+	if len(creator.lastBTerms) != 1 || creator.lastBTerms[0] != "term-b1" {
+		t.Fatalf("unexpected player B term ids: %#v", creator.lastBTerms)
 	}
 }
 

@@ -63,6 +63,7 @@ func NewRouter(
 	mux.HandleFunc("POST /api/battles/{battleId}/select-active-term", battleHandlers.HandleSelectActiveTerm)
 	mux.HandleFunc("POST /api/battles/{battleId}/forfeit", battleHandlers.HandleForfeit)
 	mux.HandleFunc("GET /ws/battles/{battleId}", wsHandler.Handle)
+	mux.HandleFunc("GET /api/inventory", battleHandlers.HandleGetInventory)
 
 	return withCORS(middleware.AttachSessionUser(sessionStore, mux), frontendOrigin)
 }

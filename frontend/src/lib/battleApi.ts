@@ -1,10 +1,33 @@
 import type { BattleState, CreateBattleResponse } from '../types/battle.js'
+import type { OwnedTermInventoryEntry } from '../types/inventory.js'
 
 const API_BASE =
   ((import.meta as ImportMeta & { env?: Record<string, string | undefined> }).env?.VITE_API_BASE_URL as string | undefined)
   ?? ''
 
 type JsonObject = Record<string, unknown>
+
+type InventoryMove = {
+  name: string
+}
+
+type InventoryTermResponse = {
+  ownedTermId: string
+  name: string
+  nickname?: string
+  termKey: string
+  rarity: 'COMMON' | 'RARE' | 'LEGENDARY' | string
+  level: number
+  xp: number
+  hp: number
+  maxHp: number
+  power: number
+  moves?: InventoryMove[]
+}
+
+type InventoryResponse = {
+  terms?: InventoryTermResponse[]
+}
 
 export type DevBattleUser = {
   userId: string
@@ -40,17 +63,17 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   return response.json() as Promise<T>
 }
 
-export function createDevBattle(playerAId: string, playerBId: string): Promise<CreateBattleResponse> {
+export function createDevBattle(playerAId: string, playerBId: string, playerATermIds: string[] = [], playerBTermIds: string[] = []): Promise<CreateBattleResponse> {
   return request('/api/dev/battles', {
     method: 'POST',
-    body: JSON.stringify({ playerAId, playerBId }),
+    body: JSON.stringify({ playerAId, playerBId, playerATermIds, playerBTermIds }),
   })
 }
 
-export function createDevWildBattle(encounterId: string, species: string): Promise<CreateBattleResponse> {
+export function createDevWildBattle(encounterId: string, species: string, level: number, selectedTermIds: string[] = []): Promise<CreateBattleResponse> {
   return request('/api/dev/wild-battles', {
     method: 'POST',
-    body: JSON.stringify({ encounterId, species }),
+    body: JSON.stringify({ encounterId, species, level, selectedTermIds }),
   })
 }
 
@@ -111,4 +134,29 @@ export function logoutAuth(): Promise<{ status: string }> {
     method: 'POST',
     body: JSON.stringify({}),
   })
+}
+
+export function getInventory(): Promise<OwnedTermInventoryEntry[]> {
+  return request<InventoryResponse>('/api/inventory').then((payload) =>
+    Array.isArray(payload.terms)
+      ? payload.terms.map((term) => ({
+          id: term.ownedTermId,
+          userId: '',
+          termDefinitionId: '',
+          termKey: term.termKey ?? '',
+          name: term.name,
+          rarity: (term.rarity === 'COMMON' || term.rarity === 'RARE' || term.rarity === 'LEGENDARY'
+            ? term.rarity
+            : 'COMMON'),
+          nickname: term.nickname?.trim() ? term.nickname : undefined,
+          level: term.level,
+          xp: term.xp,
+          currentHp: term.hp,
+          maxHp: term.maxHp,
+          power: term.power,
+          moves: Array.isArray(term.moves) ? term.moves.map((move) => move.name) : [],
+          iconPath: '',
+        }))
+      : [],
+  )
 }

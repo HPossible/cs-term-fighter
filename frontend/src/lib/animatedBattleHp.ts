@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { BattleSideState, BattleState, BattleTermState } from '../types/battle.js'
 
-const LOSS_HP_PER_SECOND = 90
-const GAIN_HP_PER_SECOND = 220
+const LOSS_HP_PER_SECOND = 72
+const GAIN_HP_PER_SECOND = 180
 const SNAP_EPSILON = 0.01
 
 export function clampHp(value: number, maxHp: number): number {
@@ -27,19 +27,21 @@ export function termAnimationKey(sidePlayerId: string, term: BattleTermState, in
 export function stepAnimatedHp(current: number, target: number, deltaSeconds: number): number {
   const safeCurrent = Math.max(0, current)
   const safeTarget = Math.max(0, target)
+  const delta = safeTarget - safeCurrent
+  const absDelta = Math.abs(delta)
 
-  if (Math.abs(safeTarget - safeCurrent) <= SNAP_EPSILON) {
+  if (absDelta <= SNAP_EPSILON) {
     return safeTarget
   }
 
-  const speed = safeTarget < safeCurrent ? LOSS_HP_PER_SECOND : GAIN_HP_PER_SECOND
-  const maxStep = speed * Math.max(deltaSeconds, 0)
+  const speed = delta < 0 ? LOSS_HP_PER_SECOND : GAIN_HP_PER_SECOND
+  const step = Math.min(absDelta, speed * Math.max(deltaSeconds, 0))
 
-  if (safeTarget < safeCurrent) {
-    return Math.max(safeTarget, safeCurrent - maxStep)
+  if (delta < 0) {
+    return Math.max(safeTarget, safeCurrent - step)
   }
 
-  return Math.min(safeTarget, safeCurrent + maxStep)
+  return Math.min(safeTarget, safeCurrent + step)
 }
 
 type HpTargetMap = Record<string, number>
@@ -68,7 +70,7 @@ function copySideWithDisplayHP(side: BattleSideState, hpByKey: HpDisplayMap): Ba
       const displayHP = clampHp(hpByKey[key] ?? term.hp, term.maxHp)
       return {
         ...term,
-        hp: Math.round(displayHP),
+        hp: displayHP,
       }
     }),
   }
@@ -132,6 +134,7 @@ export function useAnimatedBattleHP(battle: BattleState | null): BattleState | n
       const next: HpDisplayMap = { ...current }
 
       let changed = false
+      let animating = false
       for (const [key, target] of Object.entries(targets)) {
         const value = next[key] ?? target
         const stepped = stepAnimatedHp(value, target, dt)
@@ -139,19 +142,17 @@ export function useAnimatedBattleHP(battle: BattleState | null): BattleState | n
         if (Math.abs(clamped - value) > SNAP_EPSILON) {
           next[key] = clamped
           changed = true
-        } else if (value !== target) {
-          next[key] = target
-          changed = true
+        }
+        if (Math.abs(target - clamped) > SNAP_EPSILON) {
+          animating = true
         }
       }
 
       if (changed) {
         displayRef.current = next
         setDisplayMap(next)
-        rafRef.current = window.requestAnimationFrame(tick)
-      } else {
-        rafRef.current = null
       }
+      rafRef.current = animating ? window.requestAnimationFrame(tick) : null
     }
 
     if (rafRef.current != null) {

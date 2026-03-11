@@ -122,6 +122,7 @@ type RawMapState = {
 type RawWildPokemon = {
   id: string
   species: string
+  level: number
   tile: RawTilePos
 }
 
@@ -227,16 +228,22 @@ export class WorldSocketApi {
     this.send({ type: 'input', input })
   }
 
-  requestBattleInvite(targetPlayerId: string): void {
+  requestBattleInvite(targetPlayerId: string, selectedTermIds: string[] = []): void {
     const trimmed = targetPlayerId.trim()
     if (!trimmed) return
-    this.send({ type: 'battle_invite_request', targetPlayerId: trimmed })
+    this.send({ type: 'battle_invite_request', targetPlayerId: trimmed, selectedTermIds })
   }
 
-  respondToBattleInvite(inviteId: string, accept: boolean): void {
+  respondToBattleInvite(inviteId: string, accept: boolean, selectedTermIds: string[] = []): void {
     const trimmed = inviteId.trim()
     if (!trimmed) return
-    this.send({ type: 'battle_invite_response', inviteId: trimmed, accept })
+    this.send({ type: 'battle_invite_response', inviteId: trimmed, accept, selectedTermIds })
+  }
+
+  notifyWildBattleStarted(encounterId: string): void {
+    const trimmed = encounterId.trim()
+    if (!trimmed) return
+    this.send({ type: 'wild_battle_started', encounterId: trimmed })
   }
 
   disconnect(): void {
@@ -486,11 +493,13 @@ function pokemonsFromRaw(value: unknown): WorldEncounter[] | undefined {
     const raw = item as Partial<RawWildPokemon>
     const id = asString(raw.id)
     const species = asString(raw.species)
+    const rawLevel = asNumber(raw.level)
     const tile = tileFromRaw(raw.tile)
     if (!id || !species || !tile) {
       continue
     }
-    out.push({ id, species, tile })
+    const level = typeof rawLevel === 'number' ? clampWildLevel(Math.round(rawLevel)) : 1
+    out.push({ id, species, level, tile })
   }
   return out
 }
@@ -574,4 +583,10 @@ function asString(value: unknown): string | undefined {
 
 function asNumber(value: unknown): number | undefined {
   return typeof value === 'number' ? value : undefined
+}
+
+function clampWildLevel(level: number): number {
+  if (level < 1) return 1
+  if (level > 4) return 4
+  return level
 }
