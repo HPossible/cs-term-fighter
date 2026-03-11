@@ -1,8 +1,6 @@
-@import url('https://fonts.googleapis.com/css2?family=Orbitron:wght@500;600;700&family=Rajdhani:wght@500;600;700&display=swap');
-
 .battle-layout {
-  --battle-font-display: 'Orbitron', 'Trebuchet MS', 'Segoe UI', sans-serif;
-  --battle-font-body: 'Rajdhani', 'Trebuchet MS', 'Segoe UI', sans-serif;
+  --battle-font-display: Arial, sans-serif;
+  --battle-font-body: Arial, sans-serif;
   --battle-ink: #f4f8ff;
   --battle-muted: #d6e5ff;
   --battle-panel-bg: rgba(7, 18, 38, 0.84);
@@ -354,7 +352,7 @@
 .battle-panel-header {
   display: flex;
   justify-content: space-between;
-  align-items: flex-start;
+  align-items: center;
   gap: 0.8rem;
 }
 
@@ -456,9 +454,10 @@
   padding: 0.62rem;
   background: rgba(12, 26, 50, 0.78);
   display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
   gap: 0.52rem;
-  max-height: 290px;
-  overflow: auto;
+  height: 100%;
+  min-height: 0;
   color: #f4f8ff;
 }
 
@@ -467,6 +466,12 @@
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 0.44rem;
+}
+
+.battle-move-grid {
+  grid-template-rows: repeat(2, minmax(0, 1fr));
+  height: 100%;
+  min-height: 0;
 }
 
 .battle-subpanel-button,
@@ -512,10 +517,39 @@
 
 .battle-move-card {
   position: relative;
+  min-height: 0;
+  height: 100%;
 }
 
 .battle-move-action {
   width: 100%;
+  min-height: 0;
+  height: 100%;
+  padding-right: 2.05rem;
+  grid-template-rows: minmax(0, auto) minmax(0, auto) minmax(0, auto) minmax(2.12rem, 1fr);
+  align-content: start;
+}
+
+.battle-move-name {
+  font-family: var(--battle-font-display);
+  font-size: 0.9rem;
+  letter-spacing: 0.02em;
+}
+
+.battle-move-row {
+  color: #e4f0ff;
+  font-size: 0.86rem;
+}
+
+.battle-move-hint {
+  color: rgba(223, 237, 255, 0.9);
+  font-size: 0.72rem;
+  line-height: 1.22;
+  min-height: 2.12rem;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
 }
 
 .battle-move-help {
@@ -542,7 +576,9 @@
 }
 
 .battle-move-help-popover {
-  margin-top: 0.36rem;
+  position: absolute;
+  top: 0.1rem;
+  width: min(290px, 52vw);
   border: 1px solid rgba(160, 209, 246, 0.58);
   border-radius: 10px;
   background: rgba(5, 13, 28, 0.94);
@@ -552,6 +588,16 @@
   gap: 0.24rem;
   font-size: 0.8rem;
   line-height: 1.34;
+  z-index: 25;
+}
+
+.battle-move-help-popover-left {
+  right: 1.9rem;
+}
+
+.battle-move-help-popover-right {
+  left: 100%;
+  margin-left: 0.28rem;
 }
 
 .battle-move-help-popover p {
@@ -560,6 +606,15 @@
 
 .battle-back-button {
   justify-self: start;
+}
+
+.battle-panel-header-back {
+  justify-self: end;
+  font-family: var(--battle-font-display);
+  font-size: 1.1rem;
+  font-weight: 700;
+  line-height: 1;
+  padding: 0.42rem 0.78rem;
 }
 
 .battle-log {

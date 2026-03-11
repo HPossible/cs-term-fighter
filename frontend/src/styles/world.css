@@ -224,6 +224,18 @@
   cursor: not-allowed;
 }
 
+.player-battle-button-wide {
+  width: 100%;
+  padding: 7px 9px;
+  font-size: 0.66rem;
+  margin-bottom: 6px;
+}
+
+.player-nearby-description {
+  color: #5b4d36;
+  font-size: 0.68rem;
+}
+
 .player-chip strong {
   font-size: 0.9rem;
 }

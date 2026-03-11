@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import type { BattleMove } from '../types/battle.js'
-import { describeBattleMove, toggleMoveHelp } from './battleMoveInfo.js'
+import { describeBattleMove, moveInlineHint, toggleMoveHelp } from './battleMoveInfo.js'
 
 function makeMove(overrides: Partial<BattleMove>): BattleMove {
   return {
@@ -15,23 +15,24 @@ function makeMove(overrides: Partial<BattleMove>): BattleMove {
 }
 
 describe('battleMoveInfo', () => {
-  it('returns fallback description for simple damaging move', () => {
+  it('returns fallback description for moves without extra effects', () => {
     const lines = describeBattleMove(makeMove({ effects: [] }))
-    assert.equal(lines[0].includes('Damage 30'), true)
-    assert.equal(lines[1], 'Simple damaging utility')
+    assert.deepEqual(lines, ['No extra effects.'])
   })
 
-  it('describes typed effects', () => {
-    const lines = describeBattleMove(makeMove({
+  it('describes special move details and inline hints', () => {
+    const move = makeMove({
+      moveId: 'python-u2',
+      name: 'Exponential Runtime',
       effects: [
-        { type: 'HEAL_FIXED', amount: 24 },
-        { type: 'POISON_SEQUENCE', sequence: [9, 18, 36] },
-        { type: 'SET_NEXT_DAMAGE_MULTIPLIER', multiplier: 2 },
+        { type: 'POISON_SEQUENCE', sequence: [9, 18, 36], uniqueStatusKey: 'python-u2-poison' },
       ],
-    }))
-    assert.equal(lines.some((line) => line.includes('Heal 24')), true)
-    assert.equal(lines.some((line) => line.includes('Poison ticks: 9 / 18 / 36')), true)
-    assert.equal(lines.some((line) => line.includes('x2')), true)
+    })
+    const lines = describeBattleMove(move)
+    const hint = moveInlineHint(move, [move])
+    assert.equal(lines.some((line) => line.includes('Growing poison over 3 turns')), true)
+    assert.equal(lines.some((line) => line.includes('Unstackable')), true)
+    assert.equal(hint.includes('growing poison'), true)
   })
 
   it('toggles one-open-at-a-time move help state', () => {

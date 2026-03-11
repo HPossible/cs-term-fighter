@@ -279,10 +279,10 @@ VALUES
     'COMMON',
     '{"hp": 112, "power": 45}'::jsonb,
     '[
-      {"moveId":"indent-strike","name":"Indent Strike","power":34,"accuracy":100,"pp":30},
-      {"moveId":"duck-typing","name":"Duck Typing","power":42,"accuracy":95,"pp":20},
-      {"moveId":"pip-blast","name":"Pip Blast","power":38,"accuracy":100,"pp":25},
-      {"moveId":"lambda-burst","name":"Lambda Burst","power":50,"accuracy":85,"pp":15}
+      {"moveId":"indent-strike","name":"Venom Script","power":34,"accuracy":100,"pp":30},
+      {"moveId":"duck-typing","name":"Exponential Runtime","power":42,"accuracy":95,"pp":20},
+      {"moveId":"pip-blast","name":"Clean Syntax","power":38,"accuracy":100,"pp":25},
+      {"moveId":"lambda-burst","name":"Indent Restore","power":50,"accuracy":85,"pp":15}
     ]'::jsonb
   ),
   (
@@ -293,9 +293,9 @@ VALUES
     '{"hp": 108, "power": 48}'::jsonb,
     '[
       {"moveId":"commit-cut","name":"Commit Cut","power":36,"accuracy":100,"pp":25},
-      {"moveId":"rebase-rush","name":"Rebase Rush","power":44,"accuracy":92,"pp":18},
-      {"moveId":"merge-smash","name":"Merge Smash","power":40,"accuracy":95,"pp":20},
-      {"moveId":"stash-break","name":"Stash Break","power":47,"accuracy":88,"pp":15}
+      {"moveId":"rebase-rush","name":"Hard Reset","power":44,"accuracy":92,"pp":18},
+      {"moveId":"merge-smash","name":"Branch Slice","power":40,"accuracy":95,"pp":20},
+      {"moveId":"stash-break","name":"Stash Recover","power":47,"accuracy":88,"pp":15}
     ]'::jsonb
   ),
   (
@@ -305,10 +305,10 @@ VALUES
     'RARE',
     '{"hp": 120, "power": 43}'::jsonb,
     '[
-      {"moveId":"container-crush","name":"Container Crush","power":35,"accuracy":100,"pp":28},
-      {"moveId":"compose-wave","name":"Compose Wave","power":41,"accuracy":96,"pp":22},
-      {"moveId":"image-storm","name":"Image Storm","power":46,"accuracy":90,"pp":17},
-      {"moveId":"layer-shield","name":"Layer Shield","power":33,"accuracy":100,"pp":30}
+      {"moveId":"container-crush","name":"Container Slam","power":35,"accuracy":100,"pp":28},
+      {"moveId":"compose-wave","name":"Image Rebuild","power":41,"accuracy":96,"pp":22},
+      {"moveId":"image-storm","name":"Port Punch","power":46,"accuracy":90,"pp":17},
+      {"moveId":"layer-shield","name":"Daemon Drive","power":33,"accuracy":100,"pp":30}
     ]'::jsonb
   ),
   (
@@ -318,23 +318,23 @@ VALUES
     'COMMON',
     '{"hp": 110, "power": 46}'::jsonb,
     '[
-      {"moveId":"jsx-jab","name":"JSX Jab","power":35,"accuracy":100,"pp":30},
-      {"moveId":"hook-slam","name":"Hook Slam","power":43,"accuracy":93,"pp":18},
-      {"moveId":"fiber-flash","name":"Fiber Flash","power":40,"accuracy":95,"pp":22},
-      {"moveId":"state-surge","name":"State Surge","power":49,"accuracy":87,"pp":15}
+      {"moveId":"jsx-jab","name":"Component Crash","power":35,"accuracy":100,"pp":30},
+      {"moveId":"hook-slam","name":"Re-render Chain","power":43,"accuracy":93,"pp":18},
+      {"moveId":"fiber-flash","name":"Virtual DOM Hit","power":40,"accuracy":95,"pp":22},
+      {"moveId":"state-surge","name":"Hot Reload","power":49,"accuracy":87,"pp":15}
     ]'::jsonb
   ),
   (
     'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa5',
     'claude',
     'Claude',
-    'RARE',
+    'LEGENDARY',
     '{"hp": 118, "power": 44}'::jsonb,
     '[
-      {"moveId":"goroutine-gale","name":"Goroutine Gale","power":37,"accuracy":100,"pp":26},
-      {"moveId":"channel-clash","name":"Channel Clash","power":45,"accuracy":91,"pp":18},
-      {"moveId":"mutex-maul","name":"Mutex Maul","power":42,"accuracy":95,"pp":20},
-      {"moveId":"pointer-pulse","name":"Pointer Pulse","power":48,"accuracy":89,"pp":16}
+      {"moveId":"goroutine-gale","name":"Routine Draft","power":37,"accuracy":100,"pp":26},
+      {"moveId":"channel-clash","name":"Polished Deliverable","power":45,"accuracy":91,"pp":18},
+      {"moveId":"mutex-maul","name":"Calm Response","power":42,"accuracy":95,"pp":20},
+      {"moveId":"pointer-pulse","name":"Instant Answer","power":48,"accuracy":89,"pp":16}
     ]'::jsonb
   ),
   (
@@ -344,10 +344,10 @@ VALUES
     'COMMON',
     '{"hp": 106, "power": 47}'::jsonb,
     '[
-      {"moveId":"cache-crash","name":"Cache Crash","power":36,"accuracy":100,"pp":28},
-      {"moveId":"pubsub-pulse","name":"PubSub Pulse","power":44,"accuracy":93,"pp":18},
-      {"moveId":"ttl-tornado","name":"TTL Tornado","power":41,"accuracy":95,"pp":20},
-      {"moveId":"key-sweep","name":"Key Sweep","power":46,"accuracy":90,"pp":17}
+      {"moveId":"cache-crash","name":"Self-Call","power":36,"accuracy":100,"pp":28},
+      {"moveId":"pubsub-pulse","name":"Base Case Restore","power":44,"accuracy":93,"pp":18},
+      {"moveId":"ttl-tornado","name":"Recursive Tap","power":41,"accuracy":95,"pp":20},
+      {"moveId":"key-sweep","name":"Return Value","power":46,"accuracy":90,"pp":17}
     ]'::jsonb
   ),
   (
@@ -358,9 +358,9 @@ VALUES
     '{"hp": 124, "power": 50}'::jsonb,
     '[
       {"moveId":"prompt-burst","name":"Prompt Burst","power":40,"accuracy":95,"pp":18},
-      {"moveId":"context-guard","name":"Context Guard","power":44,"accuracy":92,"pp":16},
-      {"moveId":"token-nova","name":"Token Nova","power":48,"accuracy":88,"pp":14},
-      {"moveId":"reasoning-wave","name":"Reasoning Wave","power":42,"accuracy":94,"pp":17}
+      {"moveId":"context-guard","name":"Hallucination Cannon","power":130,"accuracy":92,"pp":16},
+      {"moveId":"token-nova","name":"Token Stream","power":48,"accuracy":88,"pp":14},
+      {"moveId":"reasoning-wave","name":"Context Refresh","power":42,"accuracy":94,"pp":17}
     ]'::jsonb
   ),
   (
@@ -370,10 +370,10 @@ VALUES
     'RARE',
     '{"hp": 116, "power": 49}'::jsonb,
     '[
-      {"moveId":"pointer-pierce","name":"Pointer Pierce","power":39,"accuracy":95,"pp":18},
-      {"moveId":"template-burst","name":"Template Burst","power":45,"accuracy":90,"pp":15},
-      {"moveId":"memory-wall","name":"Memory Wall","power":37,"accuracy":97,"pp":20},
-      {"moveId":"compile-crash","name":"Compile Crash","power":43,"accuracy":92,"pp":16}
+      {"moveId":"pointer-pierce","name":"Hello World!","power":39,"accuracy":95,"pp":18},
+      {"moveId":"template-burst","name":"Int Main","power":45,"accuracy":90,"pp":15},
+      {"moveId":"memory-wall","name":"Pointer Strike","power":37,"accuracy":97,"pp":20},
+      {"moveId":"compile-crash","name":"Using Namespace STD","power":43,"accuracy":92,"pp":16}
     ]'::jsonb
   ),
   (
@@ -383,10 +383,10 @@ VALUES
     'COMMON',
     '{"hp": 114, "power": 46}'::jsonb,
     '[
-      {"moveId":"jvm-beam","name":"JVM Beam","power":36,"accuracy":97,"pp":21},
-      {"moveId":"bytecode-break","name":"Bytecode Break","power":42,"accuracy":92,"pp":17},
-      {"moveId":"spring-shield","name":"Spring Shield","power":38,"accuracy":95,"pp":19},
-      {"moveId":"thread-barrage","name":"Thread Barrage","power":41,"accuracy":93,"pp":18}
+      {"moveId":"jvm-beam","name":"Bytecode Blast","power":36,"accuracy":97,"pp":21},
+      {"moveId":"bytecode-break","name":"JIT Amplifier","power":42,"accuracy":92,"pp":17},
+      {"moveId":"spring-shield","name":"Class Cast","power":38,"accuracy":95,"pp":19},
+      {"moveId":"thread-barrage","name":"Garbage Collection","power":41,"accuracy":93,"pp":18}
     ]'::jsonb
   ),
   (
@@ -396,10 +396,10 @@ VALUES
     'LEGENDARY',
     '{"hp": 126, "power": 52}'::jsonb,
     '[
-      {"moveId":"base-case","name":"Base Case","power":40,"accuracy":96,"pp":19},
-      {"moveId":"call-stack","name":"Call Stack","power":46,"accuracy":90,"pp":15},
-      {"moveId":"infinite-echo","name":"Infinite Echo","power":50,"accuracy":86,"pp":13},
-      {"moveId":"self-similar-strike","name":"Self Similar Strike","power":44,"accuracy":92,"pp":16}
+      {"moveId":"base-case","name":"Data From Chrome","power":40,"accuracy":96,"pp":19},
+      {"moveId":"call-stack","name":"Model Recovery","power":46,"accuracy":90,"pp":15},
+      {"moveId":"infinite-echo","name":"Inference Pulse","power":50,"accuracy":86,"pp":13},
+      {"moveId":"self-similar-strike","name":"Output Refinement","power":44,"accuracy":92,"pp":16}
     ]'::jsonb
   )
 ON CONFLICT (id) DO UPDATE SET

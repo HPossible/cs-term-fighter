@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react'
+import { termDescription } from '../../lib/termDescription'
 import type { OwnedTermInventoryEntry } from '../../types/inventory'
 
 const MAX_TERM_LEVEL = 5
@@ -98,11 +99,10 @@ export function InventoryPanel({ terms, selectedTermIds, selectionError, onToggl
       {hoveredTerm ? (
         <div className="term-hover-card">
           <div className="term-hover-title-row">
-            <h3>{hoveredTerm.nickname ?? hoveredTerm.name}</h3>
+            <h3>{hoveredTerm.name}</h3>
             <span className={`term-rarity-chip ${rarityClass(hoveredTerm.rarity)}`}>{hoveredTerm.rarity}</span>
           </div>
-          <p className="term-hover-meta">Key: {hoveredTerm.termKey}</p>
-          <p className="term-hover-meta">Definition ID: {hoveredTerm.termDefinitionId}</p>
+          <p className="term-hover-meta">{termDescription(hoveredTerm.termKey || hoveredTerm.name)}</p>
           <div className="term-stat-row">
             <span>Level {hoveredTerm.level}</span>
             <span>XP {hoveredTerm.xp}</span>
