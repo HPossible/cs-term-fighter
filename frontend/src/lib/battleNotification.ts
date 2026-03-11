@@ -82,6 +82,17 @@ function resolveSideUsername(battle: BattleState, playerId: string): string {
   return 'Opponent'
 }
 
+function actorActionLabel(battle: BattleState, actorPlayerId: string): string {
+  if (!isWildPlayer(actorPlayerId)) {
+    return 'Opponent'
+  }
+  const resolved = resolveSideUsername(battle, actorPlayerId).trim()
+  if (/^wild\b/i.test(resolved)) {
+    return resolved
+  }
+  return `Wild ${resolved}`
+}
+
 function winnerMessage(battle: BattleState, currentUserId: string): string {
   const winner = battle.winnerPlayerId?.trim() ?? ''
   if (!winner) {
@@ -210,7 +221,7 @@ export function collectEventNotifications(params: {
       }
 
       if (actor && actor.length > 0) {
-        const label = isWildPlayer(actor) ? `Wild ${resolveSideUsername(battle, actor)}` : 'Opponent'
+        const label = actorActionLabel(battle, actor)
         notifications.push({
           id: `enemy-move:${key}`,
           text: `${label} used ${moveName}!`,
@@ -222,6 +233,20 @@ export function collectEventNotifications(params: {
           actionNotificationId = `enemy-move:${key}`
         }
       }
+      continue
+    }
+
+    if (event.type === 'MOVE_MISSED') {
+      const actor = event.actorPlayerId
+      const trimmed = event.message.trim()
+      const text = trimmed.length === 0 ? 'Move missed!' : trimmed.endsWith('!') ? trimmed : `${trimmed}!`
+      notifications.push({
+        id: `move-missed:${key}`,
+        text,
+        kind: actor === currentUserId ? 'local_move' : 'enemy_move',
+        blocking: true,
+        sourceEventKey: key,
+      })
       continue
     }
 
@@ -250,7 +275,7 @@ export function collectEventNotifications(params: {
       }
 
       if (actor && actor.length > 0) {
-        const label = isWildPlayer(actor) ? `Wild ${resolveSideUsername(battle, actor)}` : 'Opponent'
+        const label = actorActionLabel(battle, actor)
         const id = `enemy-switch:${key}`
         notifications.push({
           id,

@@ -73,5 +73,6 @@ func (c *Client) GetEncounter(ctx context.Context, encounterID string) (battle.W
 	return battle.WildEncounter{
 		ID:      payload.ID,
 		Species: payload.Species,
+		Level:   payload.Level,
 	}, nil
 }

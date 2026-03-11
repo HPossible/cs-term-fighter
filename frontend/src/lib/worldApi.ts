@@ -15,5 +15,20 @@ export async function getWorldEncounters(): Promise<WorldEncounter[]> {
     throw new Error(`Failed to load encounters (${response.status})`)
   }
   const payload = (await response.json()) as EncounterListResponse
-  return Array.isArray(payload.encounters) ? payload.encounters : []
+  if (!Array.isArray(payload.encounters)) {
+    return []
+  }
+  return payload.encounters
+    .map((encounter) => ({
+      ...encounter,
+      level: clampWildLevel(encounter.level),
+    }))
+    .filter((encounter) => Number.isFinite(encounter.tile?.x) && Number.isFinite(encounter.tile?.y))
+}
+
+function clampWildLevel(level: number): number {
+  if (!Number.isFinite(level)) return 1
+  if (level < 1) return 1
+  if (level > 4) return 4
+  return Math.round(level)
 }

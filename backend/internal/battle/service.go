@@ -27,7 +27,7 @@ type PresenceStore interface {
 }
 
 type RosterStore interface {
-	LoadBattleSide(ctx context.Context, userID string, limit int) (BattleSideState, error)
+	LoadBattleSide(ctx context.Context, userID string, limit int, selectedTermIDs []string) (BattleSideState, error)
 	ListBattleReadyUsers(ctx context.Context, minTerms int, limit int) ([]BattleReadyUser, error)
 }
 
@@ -35,13 +35,22 @@ type CompletionStore interface {
 	PersistCompletion(ctx context.Context, state *BattleState, reason string) error
 }
 
-type OwnedTermGrantStore interface {
-        GrantOwnedTermByKey(ctx context.Context, userID string, termKey string) error
+type WildOutcomeStore interface {
+	ApplyWildBattleOutcome(ctx context.Context, outcome WildBattleOutcome) error
 }
 
 type WildEncounter struct {
 	ID      string
 	Species string
+	Level   int
+}
+
+type WildBattleOutcome struct {
+	WinnerPlayerID     string
+	ParticipantTermIDs []string
+	CaptureTermKey     string
+	CaptureTermLevel   int
+	BattleXP           int
 }
 
 type BattleReadyUser struct {
@@ -65,7 +74,7 @@ type Service struct {
 	rosterSize    int
 	eloKFactor    int
 	mu            sync.Mutex
-	ownedTermGrantStore OwnedTermGrantStore
+	wildOutcomeStore WildOutcomeStore
 }
 
 type ServiceConfig struct {
@@ -76,7 +85,7 @@ type ServiceConfig struct {
 	Broadcaster   SnapshotBroadcaster
 	RosterSize    int
 	EloKFactor    int
-	OwnedTermGrantStore OwnedTermGrantStore
+	WildOutcomeStore WildOutcomeStore
 }
 
 func NewService(cfg ServiceConfig) *Service {
@@ -96,11 +105,11 @@ func NewService(cfg ServiceConfig) *Service {
 		broadcaster:   cfg.Broadcaster,
 		rosterSize:    rosterSize,
 		eloKFactor:    eloK,
-		ownedTermGrantStore: cfg.OwnedTermGrantStore,
+		wildOutcomeStore: cfg.WildOutcomeStore,
 	}
 }
 
-func (s *Service) CreateBattle(ctx context.Context, playerAID string, playerBID string) (*BattleState, error) {
+func (s *Service) CreateBattle(ctx context.Context, playerAID string, playerBID string, playerATermIDs []string, playerBTermIDs []string) (*BattleState, error) {
 	if playerAID == "" || playerBID == "" {
 		return nil, NewError(http.StatusBadRequest, "playerAId and playerBId are required")
 	}
@@ -115,17 +124,40 @@ func (s *Service) CreateBattle(ctx context.Context, playerAID string, playerBID 
 		return nil, err
 	}
 
-	playerA, err := s.rosterStore.LoadBattleSide(ctx, playerAID, s.rosterSize)
+	selectedA, err := normalizeSelectedTermIDs(playerATermIDs)
 	if err != nil {
 		return nil, err
 	}
-	playerB, err := s.rosterStore.LoadBattleSide(ctx, playerBID, s.rosterSize)
+	selectedB, err := normalizeSelectedTermIDs(playerBTermIDs)
 	if err != nil {
 		return nil, err
 	}
 
-	if len(playerA.Terms) < s.rosterSize || len(playerB.Terms) < s.rosterSize {
-		return nil, NewError(http.StatusUnprocessableEntity, fmt.Sprintf("each player must own at least %d terms", s.rosterSize))
+	limitA := s.rosterSize
+	if len(selectedA) > 0 {
+		limitA = len(selectedA)
+	}
+	playerA, err := s.rosterStore.LoadBattleSide(ctx, playerAID, limitA, selectedA)
+	if err != nil {
+		return nil, err
+	}
+	limitB := s.rosterSize
+	if len(selectedB) > 0 {
+		limitB = len(selectedB)
+	}
+	playerB, err := s.rosterStore.LoadBattleSide(ctx, playerBID, limitB, selectedB)
+	if err != nil {
+		return nil, err
+	}
+
+	if len(selectedA) > 0 && len(playerA.Terms) != len(selectedA) {
+		return nil, NewError(http.StatusUnprocessableEntity, "playerA term selection is invalid for this roster")
+	}
+	if len(selectedB) > 0 && len(playerB.Terms) != len(selectedB) {
+		return nil, NewError(http.StatusUnprocessableEntity, "playerB term selection is invalid for this roster")
+	}
+	if len(playerA.Terms) == 0 || len(playerB.Terms) == 0 {
+		return nil, NewError(http.StatusUnprocessableEntity, "each player must own at least one usable term")
 	}
 
 	now := time.Now().UTC().Format(time.RFC3339)
@@ -143,6 +175,8 @@ func (s *Service) CreateBattle(ctx context.Context, playerAID string, playerBID 
 	}
 	state.AppendEvent("BATTLE_CREATED", "", fmt.Sprintf("Battle started between %s and %s", playerA.Username, playerB.Username))
 	state.AppendEvent("TURN_STARTED", state.TurnPlayerID, fmt.Sprintf("%s's turn", playerA.Username))
+	markActiveTermAsParticipant(&state.PlayerA)
+	markActiveTermAsParticipant(&state.PlayerB)
 
 	if err := s.presenceStore.SetStatus(ctx, playerAID, "IN_BATTLE"); err != nil {
 		return nil, err
@@ -175,12 +209,15 @@ func (s *Service) ListDevBattleUsers(ctx context.Context, limit int) ([]BattleRe
 	return s.rosterStore.ListBattleReadyUsers(ctx, s.rosterSize, limit)
 }
 
-func (s *Service) CreateWildBattle(ctx context.Context, playerID string, encounter WildEncounter) (*BattleState, error) {
+func (s *Service) CreateWildBattle(ctx context.Context, playerID string, encounter WildEncounter, selectedTermIDs []string) (*BattleState, error) {
 	if strings.TrimSpace(playerID) == "" {
 		return nil, NewError(http.StatusBadRequest, "playerId is required")
 	}
 	if strings.TrimSpace(encounter.ID) == "" {
 		return nil, NewError(http.StatusBadRequest, "encounterId is required")
+	}
+	if encounter.Level < 1 || encounter.Level > 4 {
+		return nil, NewError(http.StatusBadRequest, "wild level must be between 1 and 4")
 	}
 	species := strings.TrimSpace(encounter.Species)
 	if species == "" {
@@ -191,18 +228,29 @@ func (s *Service) CreateWildBattle(ctx context.Context, playerID string, encount
 		return nil, err
 	}
 
-	playerSide, err := s.rosterStore.LoadBattleSide(ctx, playerID, s.rosterSize)
+	selected, err := normalizeSelectedTermIDs(selectedTermIDs)
 	if err != nil {
 		return nil, err
 	}
-	if len(playerSide.Terms) < s.rosterSize {
-		return nil, NewError(http.StatusUnprocessableEntity, fmt.Sprintf("player must own at least %d terms", s.rosterSize))
+	limit := s.rosterSize
+	if len(selected) > 0 {
+		limit = len(selected)
+	}
+	playerSide, err := s.rosterStore.LoadBattleSide(ctx, playerID, limit, selected)
+	if err != nil {
+		return nil, err
+	}
+	if len(selected) > 0 && len(playerSide.Terms) != len(selected) {
+		return nil, NewError(http.StatusUnprocessableEntity, "selected terms are invalid for this roster")
+	}
+	if len(playerSide.Terms) == 0 {
+		return nil, NewError(http.StatusUnprocessableEntity, "player must own at least one usable term")
 	}
 
-	level := 4 + (len(encounter.ID) % 6)
-	power := 24 + (len(species) % 10)
-	maxHP := 50 + level*4
+	level := encounter.Level
 	termKey := normalizeTermKey(species)
+	wildTermSeed := "wild-term:" + encounter.ID
+	wildStats := GenerateTermStats(wildTermSeed, level)
 
 	wildSide := BattleSideState{
 		PlayerID:    "wild:" + encounter.ID,
@@ -217,13 +265,10 @@ func (s *Service) CreateWildBattle(ctx context.Context, playerID string, encount
 				Rarity:      "WILD",
 				Level:       level,
 				XP:          0,
-				HP:          maxHP,
-				MaxHP:       maxHP,
-				Power:       power,
-				Moves: []BattleMove{
-					{MoveID: "wild-bite", Name: "Wild Bite", Power: 30, Accuracy: 95, Remaining: 30},
-					{MoveID: "wild-rush", Name: "Wild Rush", Power: 36, Accuracy: 90, Remaining: 20},
-				},
+				HP:          wildStats.MaxHP,
+				MaxHP:       wildStats.MaxHP,
+				Power:       wildStats.Power,
+				Moves:       ScaleMovesForLevel(wildTermSeed, level, defaultWildMoves(species)),
 			},
 		},
 		ActiveTermIndex: 0,
@@ -245,6 +290,7 @@ func (s *Service) CreateWildBattle(ctx context.Context, playerID string, encount
 	state.AppendEvent("BATTLE_CREATED", "", fmt.Sprintf("Battle started between %s and %s", playerSide.Username, wildSide.Username))
 	state.AppendEvent("WILD_ENCOUNTER", playerSide.PlayerID, fmt.Sprintf("Encountered %s", species))
 	state.AppendEvent("TURN_STARTED", state.TurnPlayerID, fmt.Sprintf("%s's turn", playerSide.Username))
+	markActiveTermAsParticipant(&state.PlayerA)
 
 	if err := s.presenceStore.SetStatus(ctx, playerID, "IN_BATTLE"); err != nil {
 		return nil, err
@@ -294,7 +340,8 @@ func (s *Service) mutateBattleWithWildFollowUp(ctx context.Context, battleID str
 func (s *Service) Forfeit(ctx context.Context, battleID string, playerID string) (*BattleState, error) {
 	return s.mutateBattle(ctx, battleID, func(ctx context.Context, state *BattleState) error {
 		if state.Status == BattleStatusCompleted {
-			return NewError(http.StatusConflict, "battle already completed")
+			_ = s.presenceStore.SetStatus(ctx, playerID, "ONLINE")
+			return nil
 		}
 		_, defender, err := state.SideForPlayer(playerID)
 		if err != nil {
@@ -377,7 +424,7 @@ func (s *Service) applyMove(ctx context.Context, state *BattleState, actorID str
 
 	state.AppendEvent("MOVE_USED", actorID, fmt.Sprintf("%s used %s", attacker.Name, move.Name))
 	if !MoveHits(state.BattleID, state.Turn, actorID, move.MoveID, move.Accuracy) {
-		state.AppendEvent("MOVE_MISSED", actorID, fmt.Sprintf("%s missed", move.Name))
+		state.AppendEvent("MOVE_MISSED", actorID, fmt.Sprintf("%s missed!", move.Name))
 		state.Turn++
 		state.TurnPlayerID = defenderSide.PlayerID
 		state.AppendEvent("TURN_STARTED", state.TurnPlayerID, fmt.Sprintf("%s's turn", defenderSide.Username))
@@ -452,6 +499,7 @@ func (s *Service) selectTerm(ctx context.Context, state *BattleState, playerID s
 	}
 
 	side.ActiveTermIndex = target
+	side.MarkParticipatedTerm(side.Terms[target].OwnedTermID)
 	state.AppendEvent("TERM_SWITCHED", playerID, fmt.Sprintf("%s switched to %s", side.Username, side.Terms[target].Name))
 	if forcedSwitch {
 		state.PendingSwitchFor = nil
@@ -470,6 +518,14 @@ func (s *Service) completeBattle(ctx context.Context, state *BattleState, winner
 	state.Status = BattleStatusCompleted
 	state.WinnerPlayerID = &winnerID
 	state.PendingSwitchFor = nil
+	defer func() {
+		if !isWildPlayerID(winnerID) {
+			_ = s.presenceStore.SetStatus(ctx, winnerID, "ONLINE")
+		}
+		if !isWildPlayerID(loserID) {
+			_ = s.presenceStore.SetStatus(ctx, loserID, "ONLINE")
+		}
+	}()
 
 	isPVP := !isWildPlayerID(state.PlayerA.PlayerID) && !isWildPlayerID(state.PlayerB.PlayerID)
 	if isPVP {
@@ -486,32 +542,36 @@ func (s *Service) completeBattle(ctx context.Context, state *BattleState, winner
 		}
 	}
 
-	if !isPVP && !isWildPlayerID(winnerID) && isWildPlayerID(loserID) && s.ownedTermGrantStore != nil {
-                wildSide := &state.PlayerA
-                if isWildPlayerID(state.PlayerB.PlayerID) {
-                        wildSide = &state.PlayerB
-                }
+	if !isPVP && !isWildPlayerID(winnerID) && isWildPlayerID(loserID) {
+		playerSide, wildSide := state.resolvePlayerAndWildSides()
+		playerTerm := playerSide.ActiveTerm()
+		wildTerm := wildSide.ActiveTerm()
+		if playerTerm != nil && wildTerm != nil {
+			rewardXP := computeWildBattleRewardXP(state.BattleID, playerTerm.Level, wildTerm.Level)
+			applyWildBattleXPToSide(playerSide, rewardXP)
 
-                if len(wildSide.Terms) > 0 {
-                        termKey := normalizeTermKey(wildSide.Terms[0].TermKey)
-                        if termKey == "" {
-                                termKey = normalizeTermKey(wildSide.Terms[0].Name)
-                        }
-                        if termKey != "" {
-                                if err := s.ownedTermGrantStore.GrantOwnedTermByKey(ctx, winnerID, termKey); err != nil {
-                                        return err
-                                }
-                        }
-                }
-    }
+			captureKey := normalizeTermKey(wildTerm.TermKey)
+			if captureKey == "" {
+				captureKey = normalizeTermKey(wildTerm.Name)
+			}
+			participants := playerSide.ParticipatingTerms()
+			state.AppendEvent("WILD_XP_GAINED", winnerID, fmt.Sprintf("Wild victory rewards %d XP to participating terms", rewardXP))
+
+			if s.wildOutcomeStore != nil {
+				if err := s.wildOutcomeStore.ApplyWildBattleOutcome(ctx, WildBattleOutcome{
+					WinnerPlayerID:     winnerID,
+					ParticipantTermIDs: participants,
+					CaptureTermKey:     captureKey,
+					CaptureTermLevel:   wildTerm.Level,
+					BattleXP:           rewardXP,
+				}); err != nil {
+					return err
+				}
+			}
+		}
+	}
 
 	state.AppendEvent("BATTLE_COMPLETED", winnerID, fmt.Sprintf("Battle complete. Winner: %s", winnerID))
-	if !isWildPlayerID(winnerID) {
-		_ = s.presenceStore.SetStatus(ctx, winnerID, "ONLINE")
-	}
-	if !isWildPlayerID(loserID) {
-		_ = s.presenceStore.SetStatus(ctx, loserID, "ONLINE")
-	}
 	return nil
 }
 
@@ -547,7 +607,7 @@ func (s *Service) maybeResolveWildTurn(ctx context.Context, state *BattleState) 
 
 	state.AppendEvent("MOVE_USED", attackerSide.PlayerID, fmt.Sprintf("%s used %s", attacker.Name, move.Name))
 	if !MoveHits(state.BattleID, state.Turn, attackerSide.PlayerID, move.MoveID, move.Accuracy) {
-		state.AppendEvent("MOVE_MISSED", attackerSide.PlayerID, fmt.Sprintf("%s missed", move.Name))
+		state.AppendEvent("MOVE_MISSED", attackerSide.PlayerID, fmt.Sprintf("%s missed!", move.Name))
 		state.Turn++
 		state.TurnPlayerID = defenderSide.PlayerID
 		state.AppendEvent("TURN_STARTED", state.TurnPlayerID, fmt.Sprintf("%s's turn", defenderSide.Username))
@@ -580,6 +640,82 @@ func (s *Service) maybeResolveWildTurn(ctx context.Context, state *BattleState) 
 	state.TurnPlayerID = defenderSide.PlayerID
 	state.AppendEvent("TURN_STARTED", state.TurnPlayerID, fmt.Sprintf("%s's turn", defenderSide.Username))
 	return nil
+}
+
+func (state *BattleState) resolvePlayerAndWildSides() (*BattleSideState, *BattleSideState) {
+	if isWildPlayerID(state.PlayerA.PlayerID) {
+		return &state.PlayerB, &state.PlayerA
+	}
+	return &state.PlayerA, &state.PlayerB
+}
+
+func markActiveTermAsParticipant(side *BattleSideState) {
+	if side == nil {
+		return
+	}
+	active := side.ActiveTerm()
+	if active == nil {
+		return
+	}
+	side.MarkParticipatedTerm(active.OwnedTermID)
+}
+
+func defaultWildMoves(species string) []BattleMove {
+	species = strings.TrimSpace(species)
+	if species == "" {
+		species = "Wild"
+	}
+	return []BattleMove{
+		{MoveID: "wild-strike", Name: species + " Strike"},
+		{MoveID: "wild-rush", Name: species + " Rush"},
+	}
+}
+
+func computeWildBattleRewardXP(battleID string, playerLevel int, wildLevel int) int {
+	playerLevel = ClampLevel(playerLevel)
+	wildLevel = ClampLevel(wildLevel)
+	if wildLevel > 4 {
+		wildLevel = 4
+	}
+	multiplier := seededRange(fmt.Sprintf("%s:%d:%d:wild-reward-multiplier", battleID, playerLevel, wildLevel), 2, 4)
+	return (playerLevel + wildLevel) * multiplier
+}
+
+func applyWildBattleXPToSide(side *BattleSideState, rewardXP int) {
+	if side == nil || rewardXP <= 0 {
+		return
+	}
+	participants := side.ParticipatingTerms()
+	if len(participants) == 0 {
+		return
+	}
+	participantSet := make(map[string]struct{}, len(participants))
+	for _, termID := range participants {
+		if strings.TrimSpace(termID) == "" {
+			continue
+		}
+		participantSet[termID] = struct{}{}
+	}
+	if len(participantSet) == 0 {
+		return
+	}
+
+	for i := range side.Terms {
+		term := &side.Terms[i]
+		if _, ok := participantSet[term.OwnedTermID]; !ok {
+			continue
+		}
+		nextXP, nextLevel := ApplyXPGain(term.XP, rewardXP)
+		term.XP = nextXP
+		if nextLevel != term.Level {
+			stats := GenerateTermStats(term.OwnedTermID, nextLevel)
+			term.Level = nextLevel
+			term.MaxHP = stats.MaxHP
+			term.HP = stats.MaxHP
+			term.Power = stats.Power
+		}
+		term.Moves = ScaleMovesForLevel(term.OwnedTermID, term.Level, term.Moves)
+	}
 }
 
 func isWildPlayerID(playerID string) bool {
@@ -616,4 +752,30 @@ func normalizeTermKey(value string) string {
 		}
 	}
 	return strings.Trim(string(out), "-")
+}
+
+func normalizeSelectedTermIDs(raw []string) ([]string, error) {
+	if len(raw) == 0 {
+		return nil, nil
+	}
+	out := make([]string, 0, len(raw))
+	seen := make(map[string]struct{}, len(raw))
+	for _, termID := range raw {
+		termID = strings.TrimSpace(termID)
+		if termID == "" {
+			continue
+		}
+		if _, ok := seen[termID]; ok {
+			continue
+		}
+		seen[termID] = struct{}{}
+		out = append(out, termID)
+	}
+	if len(out) == 0 {
+		return nil, NewError(http.StatusBadRequest, "selectedTermIds must include at least one term id")
+	}
+	if len(out) > 3 {
+		return nil, NewError(http.StatusBadRequest, "selectedTermIds cannot contain more than 3 term ids")
+	}
+	return out, nil
 }

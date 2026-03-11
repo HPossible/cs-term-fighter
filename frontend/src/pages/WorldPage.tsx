@@ -102,6 +102,8 @@ export function WorldPage() {
   const [devBattleUsers, setDevBattleUsers] = useState<DevBattleUser[]>([])
   const [devBattleUsersError, setDevBattleUsersError] = useState<string | null>(null)
   const [ownedTerms, setOwnedTerms] = useState<OwnedTermInventoryEntry[]>([])
+  const [selectedBattleTermIDs, setSelectedBattleTermIDs] = useState<string[]>([])
+  const [termSelectionError, setTermSelectionError] = useState<string | null>(null)
   const acceptedBattleTransitionRef = useRef<string | null>(null)
   const worldApiRef = useRef<WorldSocketApi | null>(null)
   const selfPlayerIdRef = useRef<string | null>(null)
@@ -327,6 +329,11 @@ export function WorldPage() {
     }
   }, [])
 
+  useEffect(() => {
+    const availableIDs = new Set(ownedTerms.map((term) => term.id))
+    setSelectedBattleTermIDs((current) => current.filter((termID) => availableIDs.has(termID)))
+  }, [ownedTerms])
+
   // backend/world socket (main)
   useEffect(() => {
     let cancelled = false
@@ -522,6 +529,10 @@ export function WorldPage() {
 
   const handleInviteToBattle = () => {
     if (!selfPlayer || !nearbyPlayer || outgoingInvite || incomingInvite || isRespondingInvite || isTransitioning) return
+    if (selectedBattleTermIDs.length < 1) {
+      setTermSelectionError('at least one term needed to go into battle')
+      return
+    }
     if (!isBattleEligiblePlayerID(selfPlayer.id, battleEligibleIDs)) {
       setBattleError('Your player is not battle-eligible.')
       return
@@ -534,24 +545,36 @@ export function WorldPage() {
       setBattleError('World socket is not connected yet.')
       return
     }
+    setTermSelectionError(null)
     setBattleError(null)
-    worldApiRef.current.requestBattleInvite(nearbyPlayer.id)
+    worldApiRef.current.requestBattleInvite(nearbyPlayer.id, selectedBattleTermIDs)
   }
 
   const handleStartWildBattle = async () => {
     if (!selfPlayer || !nearbyEncounter || isCreatingWildBattle || isTransitioning) return
+    if (selectedBattleTermIDs.length < 1) {
+      setTermSelectionError('at least one term needed to go into battle')
+      return
+    }
     if (!isBattleEligiblePlayerID(selfPlayer.id, battleEligibleIDs)) {
       setBattleError('Your player is not battle-eligible.')
       return
     }
 
     setIsCreatingWildBattle(true)
+    setTermSelectionError(null)
     setBattleError(null)
 
     let token: string | null = null
     try {
       token = await beginCover('Preparing battle...')
-      const result = await createDevWildBattle(nearbyEncounter.id, nearbyEncounter.species)
+      const result = await createDevWildBattle(
+        nearbyEncounter.id,
+        nearbyEncounter.species,
+        nearbyEncounter.level,
+        selectedBattleTermIDs,
+      )
+      worldApiRef.current?.notifyWildBattleStarted(nearbyEncounter.id)
       navigateToBattleRoute(result.battleId, token)
     } catch (error) {
       if (token) {
@@ -565,13 +588,33 @@ export function WorldPage() {
 
   const handleIncomingInviteResponse = (accept: boolean) => {
     if (!incomingInvite || !worldApiRef.current || isRespondingInvite) return
+    if (accept && selectedBattleTermIDs.length < 1) {
+      setTermSelectionError('at least one term needed to go into battle')
+      return
+    }
     setIsRespondingInvite(true)
+    setTermSelectionError(null)
     setBattleError(null)
-    worldApiRef.current.respondToBattleInvite(incomingInvite.inviteId, accept)
+    worldApiRef.current.respondToBattleInvite(incomingInvite.inviteId, accept, selectedBattleTermIDs)
     if (!accept) {
       setIncomingInvite(null)
       setIsRespondingInvite(false)
     }
+  }
+
+  const handleToggleBattleTermSelection = (termID: string) => {
+    setSelectedBattleTermIDs((current) => {
+      if (current.includes(termID)) {
+        setTermSelectionError(null)
+        return current.filter((id) => id !== termID)
+      }
+      if (current.length >= 3) {
+        setTermSelectionError("can't select more than 3")
+        return current
+      }
+      setTermSelectionError(null)
+      return [...current, termID]
+    })
   }
 
   return (
@@ -623,7 +666,7 @@ export function WorldPage() {
           )}
           {nearbyEncounter ? (
             <p>
-              Nearby wild encounter: <strong>{nearbyEncounter.species}</strong>
+              Nearby wild encounter: <strong>{nearbyEncounter.species}</strong> (Lv {nearbyEncounter.level})
             </p>
           ) : (
             <p>No wild encounter in battle range (within {BATTLE_PROXIMITY_TILES} tiles).</p>
@@ -679,7 +722,12 @@ export function WorldPage() {
           )}
         </div>
         <div className="world-sidebar-bottom">
-          <InventoryPanel terms={ownedTerms} />
+          <InventoryPanel
+            terms={ownedTerms}
+            selectedTermIds={selectedBattleTermIDs}
+            selectionError={termSelectionError}
+            onToggleTermSelection={handleToggleBattleTermSelection}
+          />
         </div>
       </aside>
 

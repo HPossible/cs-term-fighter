@@ -256,8 +256,60 @@ VALUES
       {"moveId":"ttl-tornado","name":"TTL Tornado","power":41,"accuracy":95,"pp":20},
       {"moveId":"key-sweep","name":"Key Sweep","power":46,"accuracy":90,"pp":17}
     ]'::jsonb
+  ),
+  (
+    'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa7',
+    'chatgpt',
+    'ChatGPT',
+    'LEGENDARY',
+    '{"hp": 124, "power": 50}'::jsonb,
+    '[
+      {"moveId":"prompt-burst","name":"Prompt Burst","power":40,"accuracy":95,"pp":18},
+      {"moveId":"context-guard","name":"Context Guard","power":44,"accuracy":92,"pp":16},
+      {"moveId":"token-nova","name":"Token Nova","power":48,"accuracy":88,"pp":14},
+      {"moveId":"reasoning-wave","name":"Reasoning Wave","power":42,"accuracy":94,"pp":17}
+    ]'::jsonb
+  ),
+  (
+    'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa8',
+    'cpp',
+    'C++',
+    'RARE',
+    '{"hp": 116, "power": 49}'::jsonb,
+    '[
+      {"moveId":"pointer-pierce","name":"Pointer Pierce","power":39,"accuracy":95,"pp":18},
+      {"moveId":"template-burst","name":"Template Burst","power":45,"accuracy":90,"pp":15},
+      {"moveId":"memory-wall","name":"Memory Wall","power":37,"accuracy":97,"pp":20},
+      {"moveId":"compile-crash","name":"Compile Crash","power":43,"accuracy":92,"pp":16}
+    ]'::jsonb
+  ),
+  (
+    'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa9',
+    'java',
+    'Java',
+    'COMMON',
+    '{"hp": 114, "power": 46}'::jsonb,
+    '[
+      {"moveId":"jvm-beam","name":"JVM Beam","power":36,"accuracy":97,"pp":21},
+      {"moveId":"bytecode-break","name":"Bytecode Break","power":42,"accuracy":92,"pp":17},
+      {"moveId":"spring-shield","name":"Spring Shield","power":38,"accuracy":95,"pp":19},
+      {"moveId":"thread-barrage","name":"Thread Barrage","power":41,"accuracy":93,"pp":18}
+    ]'::jsonb
+  ),
+  (
+    'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaa10',
+    'recursion',
+    'Recursion',
+    'LEGENDARY',
+    '{"hp": 126, "power": 52}'::jsonb,
+    '[
+      {"moveId":"base-case","name":"Base Case","power":40,"accuracy":96,"pp":19},
+      {"moveId":"call-stack","name":"Call Stack","power":46,"accuracy":90,"pp":15},
+      {"moveId":"infinite-echo","name":"Infinite Echo","power":50,"accuracy":86,"pp":13},
+      {"moveId":"self-similar-strike","name":"Self Similar Strike","power":44,"accuracy":92,"pp":16}
+    ]'::jsonb
   )
-ON CONFLICT (id) DO NOTHING;
+ON CONFLICT (term_key) DO NOTHING;
 
 INSERT INTO owned_terms (id, user_id, term_definition_id, nickname, level, xp, current_hp, max_hp, power)
 VALUES

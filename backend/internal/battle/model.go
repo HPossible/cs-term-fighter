@@ -2,6 +2,7 @@ package battle
 
 import (
 	"fmt"
+	"strings"
 	"time"
 )
 
@@ -43,6 +44,7 @@ type BattleSideState struct {
 	CurrentElo      int               `json:"currentElo"`
 	Terms           []BattleTermState `json:"terms"`
 	ActiveTermIndex int               `json:"activeTermIndex"`
+	ParticipatedTermIDs []string      `json:"participatedTermIds,omitempty"`
 }
 
 type BattleEvent struct {
@@ -111,4 +113,36 @@ func (side *BattleSideState) FirstAvailableTermIndex() int {
 		}
 	}
 	return -1
+}
+
+func (side *BattleSideState) MarkParticipatedTerm(termID string) {
+	termID = strings.TrimSpace(termID)
+	if termID == "" {
+		return
+	}
+	for _, id := range side.ParticipatedTermIDs {
+		if id == termID {
+			return
+		}
+	}
+	side.ParticipatedTermIDs = append(side.ParticipatedTermIDs, termID)
+}
+
+func (side *BattleSideState) ParticipatingTerms() []string {
+	if len(side.ParticipatedTermIDs) == 0 {
+		active := side.ActiveTerm()
+		if active == nil || strings.TrimSpace(active.OwnedTermID) == "" {
+			return nil
+		}
+		return []string{active.OwnedTermID}
+	}
+	out := make([]string, 0, len(side.ParticipatedTermIDs))
+	for _, id := range side.ParticipatedTermIDs {
+		id = strings.TrimSpace(id)
+		if id == "" {
+			continue
+		}
+		out = append(out, id)
+	}
+	return out
 }

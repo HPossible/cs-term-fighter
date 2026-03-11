@@ -26,14 +26,17 @@ func TestWorldHub_SeedsWildPokemonUpToCap(t *testing.T) {
 	})
 
 	pokemons := hub.snapshotWildPokemons()
-	if len(pokemons) != 5 {
-		t.Fatalf("expected 5 wild pokemon, got %d", len(pokemons))
+	if len(pokemons) != minimumWildPokemonActive {
+		t.Fatalf("expected %d wild pokemon, got %d", minimumWildPokemonActive, len(pokemons))
 	}
 
 	seenTiles := make(map[gamemap.TilePos]struct{}, len(pokemons))
 	for _, pokemon := range pokemons {
 		if pokemon.Species != "Pikachu" {
 			t.Fatalf("unexpected species %q", pokemon.Species)
+		}
+		if pokemon.Level < 1 || pokemon.Level > 4 {
+			t.Fatalf("pokemon level out of range: %d", pokemon.Level)
 		}
 		if !world.Grid().IsWalkable(pokemon.Tile) {
 			t.Fatalf("pokemon spawned on non-walkable tile: %+v", pokemon.Tile)
