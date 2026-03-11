@@ -46,12 +46,20 @@ func TestScaleProgressionValue(t *testing.T) {
 
 func TestGenerateTermStatsFromCatalog(t *testing.T) {
 	statsL1 := GenerateTermStatsForTerm("recursion", 1)
-	if statsL1.MaxHP != 148 {
-		t.Fatalf("expected recursion L1 hp 148, got %d", statsL1.MaxHP)
+	if statsL1.MaxHP != 108 {
+		t.Fatalf("expected recursion L1 hp 108, got %d", statsL1.MaxHP)
 	}
 	statsL2 := GenerateTermStatsForTerm("recursion", 2)
-	if statsL2.MaxHP != 177 {
-		t.Fatalf("expected recursion L2 hp 177, got %d", statsL2.MaxHP)
+	if statsL2.MaxHP != 129 {
+		t.Fatalf("expected recursion L2 hp 129, got %d", statsL2.MaxHP)
+	}
+	geminiL1 := GenerateTermStatsForTerm("gemini", 1)
+	if geminiL1.MaxHP != 148 {
+		t.Fatalf("expected gemini L1 hp 148, got %d", geminiL1.MaxHP)
+	}
+	geminiL2 := GenerateTermStatsForTerm("gemini", 2)
+	if geminiL2.MaxHP != 177 {
+		t.Fatalf("expected gemini L2 hp 177, got %d", geminiL2.MaxHP)
 	}
 }
 

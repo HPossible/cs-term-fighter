@@ -462,6 +462,86 @@ func (r *UserRepo) BackfillRenameGolangTermToClaude(ctx context.Context) error {
 	return tx.Commit(ctx)
 }
 
+func (r *UserRepo) BackfillRenameRedisAndRecursionTerms(ctx context.Context) error {
+	tx, err := r.db.BeginTx(ctx, pgx.TxOptions{})
+	if err != nil {
+		return err
+	}
+	defer func() {
+		_ = tx.Rollback(ctx)
+	}()
+
+	if _, err := tx.Exec(ctx, `
+		CREATE TABLE IF NOT EXISTS app_migrations (
+			name TEXT PRIMARY KEY,
+			applied_at TIMESTAMPTZ NOT NULL DEFAULT now()
+		)
+	`); err != nil {
+		return err
+	}
+
+	const migrationName = "rename_terms_redis_to_recursion_and_recursion_to_gemini_v1"
+	var alreadyApplied bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM app_migrations WHERE name = $1)`, migrationName).Scan(&alreadyApplied); err != nil {
+		return err
+	}
+	if alreadyApplied {
+		return tx.Commit(ctx)
+	}
+
+	const tempKey = "__tmp_recursion_to_gemini_v1__"
+
+	if _, err := tx.Exec(ctx, `
+		UPDATE term_definitions
+		SET term_key = $1, name = $1
+		WHERE term_key = 'recursion'
+		  AND EXISTS (SELECT 1 FROM term_definitions WHERE term_key = 'redis')
+		  AND NOT EXISTS (SELECT 1 FROM term_definitions WHERE term_key = 'gemini')
+	`, tempKey); err != nil {
+		return err
+	}
+
+	if _, err := tx.Exec(ctx, `
+		UPDATE term_definitions
+		SET term_key = 'recursion',
+		    name = 'Recursion'
+		WHERE term_key = 'redis'
+		  AND NOT EXISTS (SELECT 1 FROM term_definitions WHERE term_key = 'recursion')
+	`); err != nil {
+		return err
+	}
+
+	if _, err := tx.Exec(ctx, `
+		UPDATE term_definitions
+		SET term_key = 'gemini',
+		    name = 'Gemini'
+		WHERE term_key = $1
+	`, tempKey); err != nil {
+		return err
+	}
+
+	if _, err := tx.Exec(ctx, `
+		UPDATE term_definitions
+		SET name = 'Recursion'
+		WHERE term_key = 'recursion'
+	`); err != nil {
+		return err
+	}
+
+	if _, err := tx.Exec(ctx, `
+		UPDATE term_definitions
+		SET name = 'Gemini'
+		WHERE term_key = 'gemini'
+	`); err != nil {
+		return err
+	}
+
+	if _, err := tx.Exec(ctx, `INSERT INTO app_migrations(name) VALUES ($1) ON CONFLICT (name) DO NOTHING`, migrationName); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
 func (r *UserRepo) SyncRosterCatalogDefinitions(ctx context.Context) error {
 	tx, err := r.db.BeginTx(ctx, pgx.TxOptions{})
 	if err != nil {

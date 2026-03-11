@@ -15,6 +15,7 @@ import (
 
 const (
 	maxEventHistory = 120
+	maxDamageBuff   = 8
 )
 
 type ActiveBattleStore interface {
@@ -735,7 +736,16 @@ func applyMoveHitEffects(state *BattleState, attackerSide *BattleSideState, defe
 			if len(copied) == 0 {
 				continue
 			}
-			defender.Volatile.Poisons = append(defender.Volatile.Poisons, BattlePoisonState{Sequence: copied, Index: 0})
+			sourceKey := strings.TrimSpace(effect.UniqueStatusKey)
+			if sourceKey != "" && hasActivePoisonWithSource(defender.Volatile.Poisons, sourceKey) {
+				state.AppendEvent("EFFECT_APPLIED", attackerSide.PlayerID, fmt.Sprintf("%s is already affected by %s", defender.Name, move.Name))
+				continue
+			}
+			defender.Volatile.Poisons = append(defender.Volatile.Poisons, BattlePoisonState{
+				Sequence:  copied,
+				Index:     0,
+				SourceKey: sourceKey,
+			})
 			state.AppendEvent("EFFECT_APPLIED", attackerSide.PlayerID, fmt.Sprintf("%s was poisoned (stacks: %d)", defender.Name, len(defender.Volatile.Poisons)))
 		case EffectTypeGainRoutineStack:
 			gain := effect.Amount
@@ -751,8 +761,25 @@ func applyMoveHitEffects(state *BattleState, attackerSide *BattleSideState, defe
 		case EffectTypeSetNextDamageMultiplier:
 			multiplier := effect.Multiplier
 			if multiplier > 1 {
-				attacker.Volatile.NextDamageMultiplier = multiplier
-				state.AppendEvent("EFFECT_APPLIED", attackerSide.PlayerID, fmt.Sprintf("%s prepared a x%d damage buff", attacker.Name, multiplier))
+				current := attacker.Volatile.NextDamageMultiplier
+				if current < 1 {
+					current = 1
+				}
+				increment := multiplier - 1
+				next := current + increment
+				cap := effect.MaxMultiplier
+				if cap < 2 {
+					cap = maxDamageBuff
+				}
+				if next > cap {
+					next = cap
+				}
+				attacker.Volatile.NextDamageMultiplier = next
+				if next > current {
+					state.AppendEvent("EFFECT_APPLIED", attackerSide.PlayerID, fmt.Sprintf("%s prepared a x%d damage buff", attacker.Name, next))
+				} else {
+					state.AppendEvent("EFFECT_APPLIED", attackerSide.PlayerID, fmt.Sprintf("%s damage buff is capped at x%d", attacker.Name, cap))
+				}
 			}
 		case EffectTypeRollbackPrevTurnHP:
 			targetHP := attacker.Volatile.PreviousTurnStartHP
@@ -857,6 +884,19 @@ func applyEndOfTurnStatuses(state *BattleState, side *BattleSideState) {
 	if beforeStacks > 0 && len(remaining) == 0 {
 		state.AppendEvent("EFFECT_APPLIED", side.PlayerID, fmt.Sprintf("%s is no longer poisoned", active.Name))
 	}
+}
+
+func hasActivePoisonWithSource(poisons []BattlePoisonState, sourceKey string) bool {
+	sourceKey = strings.TrimSpace(sourceKey)
+	if sourceKey == "" {
+		return false
+	}
+	for _, poison := range poisons {
+		if strings.TrimSpace(poison.SourceKey) == sourceKey {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *Service) finishTurnAfterAction(ctx context.Context, state *BattleState, attackerSide *BattleSideState, defenderSide *BattleSideState, _ bool) error {

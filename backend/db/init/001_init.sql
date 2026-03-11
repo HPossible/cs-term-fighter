@@ -177,6 +177,99 @@ VALUES
   ('22222222-2222-2222-2222-222222222222', 'andy_dev', 'andy@dev.local', 1200, 'dev-andy')
 ON CONFLICT (id) DO NOTHING;
 
+-- Canonicalize renamed term keys on existing DBs before upsert-by-id below.
+DO $$
+BEGIN
+  IF EXISTS (
+    SELECT 1
+    FROM term_definitions
+    WHERE id = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa6'::uuid
+      AND term_key = 'redis'
+  ) THEN
+    IF EXISTS (
+      SELECT 1
+      FROM term_definitions
+      WHERE term_key = 'recursion'
+        AND id <> 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa6'::uuid
+    ) THEN
+      DELETE FROM owned_terms ot
+      USING term_definitions td
+      WHERE ot.term_definition_id = td.id
+        AND td.term_key = 'recursion'
+        AND td.id <> 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa6'::uuid
+        AND EXISTS (
+          SELECT 1
+          FROM owned_terms keep
+          WHERE keep.user_id = ot.user_id
+            AND keep.term_definition_id = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa6'::uuid
+        );
+
+      UPDATE owned_terms
+      SET term_definition_id = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa6'::uuid
+      WHERE term_definition_id IN (
+        SELECT id
+        FROM term_definitions
+        WHERE term_key = 'recursion'
+          AND id <> 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa6'::uuid
+      );
+
+      DELETE FROM term_definitions
+      WHERE term_key = 'recursion'
+        AND id <> 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa6'::uuid;
+    END IF;
+
+    UPDATE term_definitions
+    SET term_key = 'recursion',
+        name = 'Recursion'
+    WHERE id = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa6'::uuid;
+  END IF;
+
+  IF EXISTS (
+    SELECT 1
+    FROM term_definitions
+    WHERE id = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaa10'::uuid
+      AND term_key = 'recursion'
+  ) THEN
+    IF EXISTS (
+      SELECT 1
+      FROM term_definitions
+      WHERE term_key = 'gemini'
+        AND id <> 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaa10'::uuid
+    ) THEN
+      DELETE FROM owned_terms ot
+      USING term_definitions td
+      WHERE ot.term_definition_id = td.id
+        AND td.term_key = 'gemini'
+        AND td.id <> 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaa10'::uuid
+        AND EXISTS (
+          SELECT 1
+          FROM owned_terms keep
+          WHERE keep.user_id = ot.user_id
+            AND keep.term_definition_id = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaa10'::uuid
+        );
+
+      UPDATE owned_terms
+      SET term_definition_id = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaa10'::uuid
+      WHERE term_definition_id IN (
+        SELECT id
+        FROM term_definitions
+        WHERE term_key = 'gemini'
+          AND id <> 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaa10'::uuid
+      );
+
+      DELETE FROM term_definitions
+      WHERE term_key = 'gemini'
+        AND id <> 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaa10'::uuid;
+    END IF;
+
+    UPDATE term_definitions
+    SET term_key = 'gemini',
+        name = 'Gemini'
+    WHERE id = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaa10'::uuid;
+  END IF;
+END
+$$;
+
 INSERT INTO term_definitions (id, term_key, name, rarity, base_stats, moves)
 VALUES
   (
@@ -246,8 +339,8 @@ VALUES
   ),
   (
     'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa6',
-    'redis',
-    'Redis',
+    'recursion',
+    'Recursion',
     'COMMON',
     '{"hp": 106, "power": 47}'::jsonb,
     '[
@@ -298,8 +391,8 @@ VALUES
   ),
   (
     'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaa10',
-    'recursion',
-    'Recursion',
+    'gemini',
+    'Gemini',
     'LEGENDARY',
     '{"hp": 126, "power": 52}'::jsonb,
     '[

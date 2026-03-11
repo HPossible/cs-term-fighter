@@ -12,6 +12,9 @@ function describeEffect(effect: BattleMoveEffect): string | null {
     case 'HEAL_FIXED':
       return `Heal ${Math.max(0, effect.amount ?? 0)}`
     case 'POISON_SEQUENCE':
+      if ((effect.uniqueStatusKey ?? '').trim().length > 0) {
+        return `Poison ticks: ${formatSequence(effect.sequence)} (non-stackable)`
+      }
       return `Poison ticks: ${formatSequence(effect.sequence)}`
     case 'BONUS_IF_PREV_SLOT':
       return `Combo: after util${Math.max(1, effect.requiredPrevSlot ?? 1)} +${Math.max(0, effect.bonusDamage ?? 0)} damage`
@@ -20,6 +23,9 @@ function describeEffect(effect: BattleMoveEffect): string | null {
     case 'CONSUME_ROUTINE_BONUS':
       return `Consume stacks: +${Math.max(0, effect.bonusPerStack ?? 0)} damage each`
     case 'SET_NEXT_DAMAGE_MULTIPLIER':
+      if ((effect.maxMultiplier ?? 0) > 1) {
+        return `Next damaging move x${Math.max(1, effect.multiplier ?? 1)} (stacks to x${Math.max(2, effect.maxMultiplier ?? 2)})`
+      }
       return `Next damaging move x${Math.max(1, effect.multiplier ?? 1)}`
     case 'ROLLBACK_PREV_TURN_HP':
       return 'Rollback to previous turn-start HP, then rebound 50% of restored HP as damage'

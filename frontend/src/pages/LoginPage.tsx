@@ -3,6 +3,7 @@ import chatgptIcon from '../assets/terms/chatgpt.png'
 import claudeIcon from '../assets/terms/claude.png'
 import cppIcon from '../assets/terms/c++.png'
 import dockerIcon from '../assets/terms/docker.png'
+import geminiIcon from '../assets/terms/gemini.png'
 import gitIcon from '../assets/terms/git.png'
 import javaIcon from '../assets/terms/java.png'
 import pythonIcon from '../assets/terms/python.png'
@@ -20,6 +21,7 @@ export function LoginPage() {
     { name: 'C++', src: cppIcon },
     { name: 'JAVA', src: javaIcon },
     { name: 'RECURSION', src: recursionIcon },
+    { name: 'GEMINI', src: geminiIcon },
   ]
 
   const handleGoogleLogin = () => {

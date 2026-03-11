@@ -2,6 +2,7 @@ import chatgptIcon from '../assets/terms/chatgpt.png'
 import claudeIcon from '../assets/terms/claude.png'
 import cppIcon from '../assets/terms/c++.png'
 import dockerIcon from '../assets/terms/docker.png'
+import geminiIcon from '../assets/terms/gemini.png'
 import gitIcon from '../assets/terms/git.png'
 import javaIcon from '../assets/terms/java.png'
 import pythonIcon from '../assets/terms/python.png'
@@ -13,6 +14,7 @@ const TERM_IMAGE_BY_KEY: Record<string, string> = {
   claude: claudeIcon,
   cpp: cppIcon,
   docker: dockerIcon,
+  gemini: geminiIcon,
   git: gitIcon,
   java: javaIcon,
   python: pythonIcon,
@@ -26,6 +28,7 @@ const TERM_KEY_ALIASES: Record<string, string> = {
   cplusplus: 'cpp',
   golang: 'claude',
   go: 'claude',
+  redis: 'recursion',
 }
 
 const INLINE_PLACEHOLDER_IMAGE =

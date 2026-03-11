@@ -32,12 +32,15 @@ type BattleMoveEffect struct {
 	BonusPerStack    int    `json:"bonusPerStack,omitempty"`
 	MaxStacks        int    `json:"maxStacks,omitempty"`
 	Multiplier       int    `json:"multiplier,omitempty"`
+	MaxMultiplier    int    `json:"maxMultiplier,omitempty"`
+	UniqueStatusKey  string `json:"uniqueStatusKey,omitempty"`
 	Sequence         []int  `json:"sequence,omitempty"`
 }
 
 type BattlePoisonState struct {
-	Sequence []int `json:"sequence,omitempty"`
-	Index    int   `json:"index,omitempty"`
+	Sequence  []int  `json:"sequence,omitempty"`
+	Index     int    `json:"index,omitempty"`
+	SourceKey string `json:"sourceKey,omitempty"`
 }
 
 type BattleTermVolatileState struct {

@@ -20,12 +20,15 @@ export type BattleMoveEffect = {
   bonusPerStack?: number
   maxStacks?: number
   multiplier?: number
+  maxMultiplier?: number
+  uniqueStatusKey?: string
   sequence?: number[]
 }
 
 export type BattlePoisonState = {
   sequence?: number[]
   index?: number
+  sourceKey?: string
 }
 
 export type BattleTermVolatileState = {

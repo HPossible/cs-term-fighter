@@ -87,7 +87,7 @@ var rosterCatalog = []CatalogTermSpec{
 				Damage:   8,
 				PP:       4,
 				Accuracy: 100,
-				Effects:  []BattleMoveEffect{{Type: EffectTypePoisonSequence, Sequence: []int{9, 18, 36}, Duration: 3}},
+				Effects:  []BattleMoveEffect{{Type: EffectTypePoisonSequence, Sequence: []int{9, 18, 36}, Duration: 3, UniqueStatusKey: "python-u2-poison"}},
 			},
 			{MoveID: "python-u3", Name: "Python Util 3", Slot: 3, Damage: 18, PP: 10, Accuracy: 98},
 			{
@@ -145,7 +145,7 @@ var rosterCatalog = []CatalogTermSpec{
 				Damage:   0,
 				PP:       4,
 				Accuracy: 100,
-				Effects:  []BattleMoveEffect{{Type: EffectTypeSetNextDamageMultiplier, Multiplier: 2}},
+				Effects:  []BattleMoveEffect{{Type: EffectTypeSetNextDamageMultiplier, Multiplier: 2, MaxMultiplier: 3}},
 			},
 			{MoveID: "java-u3", Name: "Java Util 3", Slot: 3, Damage: 18, PP: 10, Accuracy: 98},
 			{
@@ -270,26 +270,26 @@ var rosterCatalog = []CatalogTermSpec{
 		},
 	},
 	{
-		TermKey: "redis",
-		Name:    "Redis",
+		TermKey: "recursion",
+		Name:    "Recursion",
 		Rarity:  "COMMON",
 		Role:    "Defender",
 		BaseHP:  108,
 		Moves: []CatalogMoveSpec{
-			{MoveID: "redis-u1", Name: "Redis Util 1", Slot: 1, Damage: 20, PP: 3, Accuracy: 90},
+			{MoveID: "recursion-u1", Name: "Recursion Util 1", Slot: 1, Damage: 20, PP: 3, Accuracy: 90},
 			{
-				MoveID:   "redis-u2",
-				Name:     "Redis Util 2",
+				MoveID:   "recursion-u2",
+				Name:     "Recursion Util 2",
 				Slot:     2,
 				Damage:   0,
 				PP:       4,
 				Accuracy: 100,
 				Effects:  []BattleMoveEffect{{Type: EffectTypeHealFixed, Amount: 78}},
 			},
-			{MoveID: "redis-u3", Name: "Redis Util 3", Slot: 3, Damage: 14, PP: 10, Accuracy: 96},
+			{MoveID: "recursion-u3", Name: "Recursion Util 3", Slot: 3, Damage: 14, PP: 10, Accuracy: 96},
 			{
-				MoveID:   "redis-u4",
-				Name:     "Redis Util 4",
+				MoveID:   "recursion-u4",
+				Name:     "Recursion Util 4",
 				Slot:     4,
 				Damage:   10,
 				PP:       10,
@@ -299,15 +299,15 @@ var rosterCatalog = []CatalogTermSpec{
 		},
 	},
 	{
-		TermKey: "recursion",
-		Name:    "Recursion",
+		TermKey: "gemini",
+		Name:    "Gemini",
 		Rarity:  "LEGENDARY",
 		Role:    "Defender",
 		BaseHP:  148,
 		Moves: []CatalogMoveSpec{
 			{
-				MoveID:   "recursion-u1",
-				Name:     "Recursion Util 1",
+				MoveID:   "gemini-u1",
+				Name:     "Gemini Util 1",
 				Slot:     1,
 				Damage:   13,
 				PP:       3,
@@ -315,18 +315,18 @@ var rosterCatalog = []CatalogTermSpec{
 				Effects:  []BattleMoveEffect{{Type: EffectTypeDrainFromDamage, Multiplier: 4}},
 			},
 			{
-				MoveID:   "recursion-u2",
-				Name:     "Recursion Util 2",
+				MoveID:   "gemini-u2",
+				Name:     "Gemini Util 2",
 				Slot:     2,
 				Damage:   0,
 				PP:       4,
 				Accuracy: 100,
 				Effects:  []BattleMoveEffect{{Type: EffectTypeHealFixed, Amount: 60}},
 			},
-			{MoveID: "recursion-u3", Name: "Recursion Util 3", Slot: 3, Damage: 14, PP: 10, Accuracy: 96},
+			{MoveID: "gemini-u3", Name: "Gemini Util 3", Slot: 3, Damage: 14, PP: 10, Accuracy: 96},
 			{
-				MoveID:   "recursion-u4",
-				Name:     "Recursion Util 4",
+				MoveID:   "gemini-u4",
+				Name:     "Gemini Util 4",
 				Slot:     4,
 				Damage:   12,
 				PP:       10,
@@ -358,6 +358,8 @@ func NormalizeRosterTermKey(value string) string {
 	switch value {
 	case "c++", "cpp", "c-plus-plus", "cplusplus":
 		return "cpp"
+	case "redis":
+		return "recursion"
 	}
 
 	var out []rune

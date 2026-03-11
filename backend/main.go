@@ -67,6 +67,9 @@ func main() {
 	if err := userRepo.BackfillRenameGolangTermToClaude(ctx); err != nil {
 		log.Fatalf("term rename backfill failed: %v", err)
 	}
+	if err := userRepo.BackfillRenameRedisAndRecursionTerms(ctx); err != nil {
+		log.Fatalf("redis/recursion rename backfill failed: %v", err)
+	}
 	if err := userRepo.SyncRosterCatalogDefinitions(ctx); err != nil {
 		log.Fatalf("term definition sync failed: %v", err)
 	}

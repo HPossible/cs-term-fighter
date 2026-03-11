@@ -87,10 +87,11 @@ export function resolveBattleStatusCues(term: BattleTermState | null): BattleSta
   }
 
   if (key === 'java' && (volatile?.nextDamageMultiplier ?? 1) > 1) {
+    const multiplier = Math.max(2, Math.floor(volatile?.nextDamageMultiplier ?? 2))
     cues.push({
       id: 'java-double-next',
-      label: 'x2 Next',
-      tooltip: 'next damage double',
+      label: `x${multiplier} Next`,
+      tooltip: multiplier === 2 ? 'next damage double' : `next damage x${multiplier}`,
     })
   }
 
