@@ -497,40 +497,43 @@ export function WorldPage() {
     return players.find((p) => p.id === selfPlayerId) ?? null
   }, [players, selfPlayerId])
 
-  const selectedPlayer = selectedPlayerId
-    ? players.find((p) => p.id === selectedPlayerId && !p.isSelf) ?? null
-    : null
-
-  const nearbyPlayer = useMemo(() => {
-    if (!selfPlayer) return null
-    let nearest: { player: WorldPlayer; distance: number } | null = null
+  const nearbyPlayers = useMemo(() => {
+    if (!selfPlayer) return []
+    const inRange: Array<{ player: WorldPlayer; distance: number }> = []
     for (const player of players) {
       if (player.isSelf) continue
       const distance = Math.hypot(selfPlayer.position.x - player.position.x, selfPlayer.position.y - player.position.y)
       if (distance > BATTLE_PROXIMITY_TILES) continue
-      if (!nearest || distance < nearest.distance) nearest = { player, distance }
+      inRange.push({ player, distance })
     }
-    return nearest?.player ?? null
+    inRange.sort((a, b) => a.distance - b.distance)
+    return inRange.map((entry) => entry.player)
   }, [players, selfPlayer])
 
-  const nearbyEncounter = useMemo(() => {
-    if (!selfPlayer) return null
-    let nearest: { encounter: WorldEncounter; distance: number } | null = null
+  const nearbyEncounters = useMemo(() => {
+    if (!selfPlayer) return []
+    const inRange: Array<{ encounter: WorldEncounter; distance: number }> = []
     for (const encounter of encounters) {
       const distance = Math.hypot(
         selfPlayer.position.x - encounter.tile.x,
         selfPlayer.position.y - encounter.tile.y,
       )
       if (distance > BATTLE_PROXIMITY_TILES) continue
-      if (!nearest || distance < nearest.distance) nearest = { encounter, distance }
+      inRange.push({ encounter, distance })
     }
-    return nearest?.encounter ?? null
+    inRange.sort((a, b) => a.distance - b.distance)
+    return inRange.map((entry) => entry.encounter)
   }, [encounters, selfPlayer])
 
-  const handleInviteToBattle = () => {
-    if (!selfPlayer || !nearbyPlayer || outgoingInvite || incomingInvite || isRespondingInvite || isTransitioning) return
+  const handleInviteToBattle = (targetPlayerID: string) => {
+    if (!selfPlayer || outgoingInvite || incomingInvite || isRespondingInvite || isTransitioning) return
     if (selectedBattleTermIDs.length < 1) {
       setTermSelectionError('at least one term needed to go into battle')
+      return
+    }
+    const nearbyPlayer = nearbyPlayers.find((player) => player.id === targetPlayerID)
+    if (!nearbyPlayer) {
+      setBattleError('Target player is no longer in battle range.')
       return
     }
     if (!isBattleEligiblePlayerID(selfPlayer.id, battleEligibleIDs)) {
@@ -550,14 +553,20 @@ export function WorldPage() {
     worldApiRef.current.requestBattleInvite(nearbyPlayer.id, selectedBattleTermIDs)
   }
 
-  const handleStartWildBattle = async () => {
-    if (!selfPlayer || !nearbyEncounter || isCreatingWildBattle || isTransitioning) return
+  const handleStartWildBattle = async (encounterID: string) => {
+    if (!selfPlayer || isCreatingWildBattle || isTransitioning) return
     if (selectedBattleTermIDs.length < 1) {
       setTermSelectionError('at least one term needed to go into battle')
       return
     }
     if (!isBattleEligiblePlayerID(selfPlayer.id, battleEligibleIDs)) {
       setBattleError('Your player is not battle-eligible.')
+      return
+    }
+
+    const nearbyEncounter = nearbyEncounters.find((encounter) => encounter.id === encounterID)
+    if (!nearbyEncounter) {
+      setBattleError('Wild encounter is no longer in battle range.')
       return
     }
 
@@ -657,20 +666,10 @@ export function WorldPage() {
             </details>
           ) : null}
           {worldError ? <p className="player-panel-muted">World connection error: {worldError}</p> : null}
-          {nearbyPlayer ? (
-            <p>
-              Nearby opponent detected: <strong>{nearbyPlayer.username}</strong>
-            </p>
-          ) : (
-            <p>No opponent in battle range (within {BATTLE_PROXIMITY_TILES} tiles).</p>
-          )}
-          {nearbyEncounter ? (
-            <p>
-              Nearby wild encounter: <strong>{nearbyEncounter.species}</strong> (Lv {nearbyEncounter.level})
-            </p>
-          ) : (
-            <p>No wild encounter in battle range (within {BATTLE_PROXIMITY_TILES} tiles).</p>
-          )}
+          <p>
+            Nearby players in range: <strong>{nearbyPlayers.length}</strong> | Nearby wild terms in range:{' '}
+            <strong>{nearbyEncounters.length}</strong>
+          </p>
           {devBattleUsersError ? <p className="player-panel-muted">Battle user lookup error: {devBattleUsersError}</p> : null}
           {outgoingInvite ? (
             <p>
@@ -705,9 +704,8 @@ export function WorldPage() {
             world={world}
             terrain={terrain}
             selfPlayer={selfPlayer}
-            inspectedPlayer={selectedPlayer}
-            proximityTarget={nearbyPlayer}
-            nearbyEncounter={nearbyEncounter}
+            nearbyPlayers={nearbyPlayers}
+            nearbyEncounters={nearbyEncounters}
             isCreatingBattle={Boolean(outgoingInvite) || isRespondingInvite}
             isCreatingWildBattle={isCreatingWildBattle}
             onInviteToBattle={handleInviteToBattle}
@@ -715,7 +713,7 @@ export function WorldPage() {
           />
           ) : (
             <aside className="player-panel">
-              <h2>Your Player</h2>
+              <h2>Battle Panel</h2>
               <p className="player-panel-muted">Waiting for player join confirmation from world server...</p>
               {worldError ? <p className="player-panel-muted">World error: {worldError}</p> : null}
             </aside>

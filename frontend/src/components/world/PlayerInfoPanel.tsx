@@ -1,15 +1,15 @@
 import { useEffect, useRef } from 'react'
+import { termDescription } from '../../lib/termDescription'
 import type { GridPosition, TerrainTile, WorldConfig, WorldEncounter, WorldPlayer } from '../../types/world'
 
 type PlayerInfoPanelProps = {
   selfPlayer: WorldPlayer
-  inspectedPlayer: WorldPlayer | null
-  proximityTarget: WorldPlayer | null
-  nearbyEncounter: WorldEncounter | null
+  nearbyPlayers: WorldPlayer[]
+  nearbyEncounters: WorldEncounter[]
   isCreatingBattle: boolean
   isCreatingWildBattle: boolean
-  onInviteToBattle: () => void
-  onStartWildBattle: () => void
+  onInviteToBattle: (targetPlayerId: string) => void
+  onStartWildBattle: (encounterId: string) => void
   world: WorldConfig
   terrain: TerrainTile[]
 }
@@ -76,9 +76,8 @@ function MiniMap({
 
 export function PlayerInfoPanel({
   selfPlayer,
-  inspectedPlayer,
-  proximityTarget,
-  nearbyEncounter,
+  nearbyPlayers,
+  nearbyEncounters,
   isCreatingBattle,
   isCreatingWildBattle,
   onInviteToBattle,
@@ -89,17 +88,6 @@ export function PlayerInfoPanel({
   return (
     <aside className="player-panel">
       <div className="player-self-block">
-        <h2>Your Player</h2>
-        <div className="player-chip">
-          <span className="player-dot" style={{ backgroundColor: selfPlayer.color }} />
-          <strong>{selfPlayer.username}</strong>
-        </div>
-        <p>
-          <span className="player-panel-label">Player ID:</span> {selfPlayer.id}
-        </p>
-        <p>
-          <span className="player-panel-label">ELO:</span> {selfPlayer.elo}
-        </p>
         <p>
           <span className="player-panel-label">Position:</span> ({selfPlayer.position.x}, {selfPlayer.position.y})
         </p>
@@ -110,65 +98,50 @@ export function PlayerInfoPanel({
       </div>
 
       <h2 className="player-section-title">Battle Trigger</h2>
-      {proximityTarget ? (
-        <>
-          <p>
-            In range of <strong>{proximityTarget.username}</strong>
-          </p>
-          <button
-            className="player-battle-button"
-            type="button"
-            disabled={isCreatingBattle}
-            onClick={onInviteToBattle}
-          >
-            {isCreatingBattle ? 'Starting battle...' : 'Invite To Battle'}
-          </button>
-        </>
-      ) : (
-        <p className="player-panel-muted">No nearby opponent in battle range.</p>
-      )}
-
-      <h2 className="player-section-title">Wild Encounter</h2>
-      {nearbyEncounter ? (
-        <>
-          <p>
-            Nearby wild term: <strong>{nearbyEncounter.species}</strong> (Lv {nearbyEncounter.level})
-          </p>
-          <button
-            className="player-battle-button"
-            type="button"
-            disabled={isCreatingWildBattle}
-            onClick={onStartWildBattle}
-          >
-            {isCreatingWildBattle ? 'Starting wild battle...' : 'Start Wild Battle'}
-          </button>
-        </>
-      ) : (
-        <p className="player-panel-muted">No nearby wild encounter in battle range.</p>
-      )}
-
-      <h2 className="player-section-title">Inspected Player</h2>
-      {inspectedPlayer ? (
-        <>
-          <div className="player-chip">
-            <span className="player-dot" style={{ backgroundColor: inspectedPlayer.color }} />
-            <strong>{inspectedPlayer.username}</strong>
+      {nearbyPlayers.length > 0 ? (
+        nearbyPlayers.map((player) => (
+          <div key={`player-${player.id}`}>
+            <p>
+              Nearby player: <strong>{player.username}</strong>
+            </p>
+            <button
+              className="player-battle-button player-battle-button-wide"
+              type="button"
+              disabled={isCreatingBattle}
+              onClick={() => onInviteToBattle(player.id)}
+            >
+              {isCreatingBattle ? 'Starting battle...' : 'Start Battle'}
+            </button>
           </div>
+        ))
+      ) : (
+        <p className="player-panel-muted">No nearby players in battle range.</p>
+      )}
+
+      {nearbyEncounters.length > 0 ? (
+        <>
           <p>
-            <span className="player-panel-label">Player ID:</span> {inspectedPlayer.id}
+            Nearby wildterms:
           </p>
-          <p>
-            <span className="player-panel-label">ELO:</span> {inspectedPlayer.elo}
-          </p>
-          <p>
-            <span className="player-panel-label">Position:</span> ({inspectedPlayer.position.x}, {inspectedPlayer.position.y})
-          </p>
-          <p>
-            <span className="player-panel-label">Avatar:</span> {inspectedPlayer.avatarUrl ?? 'placeholder'}
-          </p>
+          {nearbyEncounters.map((encounter) => (
+            <div key={`wild-${encounter.id}`}>
+              <p>
+                <strong>{encounter.species}</strong>{' '}
+                <span className="player-nearby-description">- {termDescription(encounter.species)}</span> (Lv {encounter.level})
+              </p>
+              <button
+                className="player-battle-button player-battle-button-wide"
+                type="button"
+                disabled={isCreatingWildBattle}
+                onClick={() => onStartWildBattle(encounter.id)}
+              >
+                {isCreatingWildBattle ? 'Starting wild battle...' : 'Start Battle'}
+              </button>
+            </div>
+          ))}
         </>
       ) : (
-        <p className="player-panel-muted">Click any other player on the map to inspect them.</p>
+        <p className="player-panel-muted">No nearby wild encounters in battle range.</p>
       )}
     </aside>
   )

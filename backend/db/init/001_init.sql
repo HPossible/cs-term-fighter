@@ -177,6 +177,99 @@ VALUES
   ('22222222-2222-2222-2222-222222222222', 'andy_dev', 'andy@dev.local', 1200, 'dev-andy')
 ON CONFLICT (id) DO NOTHING;
 
+-- Canonicalize renamed term keys on existing DBs before upsert-by-id below.
+DO $$
+BEGIN
+  IF EXISTS (
+    SELECT 1
+    FROM term_definitions
+    WHERE id = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa6'::uuid
+      AND term_key = 'redis'
+  ) THEN
+    IF EXISTS (
+      SELECT 1
+      FROM term_definitions
+      WHERE term_key = 'recursion'
+        AND id <> 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa6'::uuid
+    ) THEN
+      DELETE FROM owned_terms ot
+      USING term_definitions td
+      WHERE ot.term_definition_id = td.id
+        AND td.term_key = 'recursion'
+        AND td.id <> 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa6'::uuid
+        AND EXISTS (
+          SELECT 1
+          FROM owned_terms keep
+          WHERE keep.user_id = ot.user_id
+            AND keep.term_definition_id = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa6'::uuid
+        );
+
+      UPDATE owned_terms
+      SET term_definition_id = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa6'::uuid
+      WHERE term_definition_id IN (
+        SELECT id
+        FROM term_definitions
+        WHERE term_key = 'recursion'
+          AND id <> 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa6'::uuid
+      );
+
+      DELETE FROM term_definitions
+      WHERE term_key = 'recursion'
+        AND id <> 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa6'::uuid;
+    END IF;
+
+    UPDATE term_definitions
+    SET term_key = 'recursion',
+        name = 'Recursion'
+    WHERE id = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa6'::uuid;
+  END IF;
+
+  IF EXISTS (
+    SELECT 1
+    FROM term_definitions
+    WHERE id = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaa10'::uuid
+      AND term_key = 'recursion'
+  ) THEN
+    IF EXISTS (
+      SELECT 1
+      FROM term_definitions
+      WHERE term_key = 'gemini'
+        AND id <> 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaa10'::uuid
+    ) THEN
+      DELETE FROM owned_terms ot
+      USING term_definitions td
+      WHERE ot.term_definition_id = td.id
+        AND td.term_key = 'gemini'
+        AND td.id <> 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaa10'::uuid
+        AND EXISTS (
+          SELECT 1
+          FROM owned_terms keep
+          WHERE keep.user_id = ot.user_id
+            AND keep.term_definition_id = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaa10'::uuid
+        );
+
+      UPDATE owned_terms
+      SET term_definition_id = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaa10'::uuid
+      WHERE term_definition_id IN (
+        SELECT id
+        FROM term_definitions
+        WHERE term_key = 'gemini'
+          AND id <> 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaa10'::uuid
+      );
+
+      DELETE FROM term_definitions
+      WHERE term_key = 'gemini'
+        AND id <> 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaa10'::uuid;
+    END IF;
+
+    UPDATE term_definitions
+    SET term_key = 'gemini',
+        name = 'Gemini'
+    WHERE id = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaa10'::uuid;
+  END IF;
+END
+$$;
+
 INSERT INTO term_definitions (id, term_key, name, rarity, base_stats, moves)
 VALUES
   (
@@ -186,10 +279,10 @@ VALUES
     'COMMON',
     '{"hp": 112, "power": 45}'::jsonb,
     '[
-      {"moveId":"indent-strike","name":"Indent Strike","power":34,"accuracy":100,"pp":30},
-      {"moveId":"duck-typing","name":"Duck Typing","power":42,"accuracy":95,"pp":20},
-      {"moveId":"pip-blast","name":"Pip Blast","power":38,"accuracy":100,"pp":25},
-      {"moveId":"lambda-burst","name":"Lambda Burst","power":50,"accuracy":85,"pp":15}
+      {"moveId":"indent-strike","name":"Venom Script","power":34,"accuracy":100,"pp":30},
+      {"moveId":"duck-typing","name":"Exponential Runtime","power":42,"accuracy":95,"pp":20},
+      {"moveId":"pip-blast","name":"Clean Syntax","power":38,"accuracy":100,"pp":25},
+      {"moveId":"lambda-burst","name":"Indent Restore","power":50,"accuracy":85,"pp":15}
     ]'::jsonb
   ),
   (
@@ -200,9 +293,9 @@ VALUES
     '{"hp": 108, "power": 48}'::jsonb,
     '[
       {"moveId":"commit-cut","name":"Commit Cut","power":36,"accuracy":100,"pp":25},
-      {"moveId":"rebase-rush","name":"Rebase Rush","power":44,"accuracy":92,"pp":18},
-      {"moveId":"merge-smash","name":"Merge Smash","power":40,"accuracy":95,"pp":20},
-      {"moveId":"stash-break","name":"Stash Break","power":47,"accuracy":88,"pp":15}
+      {"moveId":"rebase-rush","name":"Hard Reset","power":44,"accuracy":92,"pp":18},
+      {"moveId":"merge-smash","name":"Branch Slice","power":40,"accuracy":95,"pp":20},
+      {"moveId":"stash-break","name":"Stash Recover","power":47,"accuracy":88,"pp":15}
     ]'::jsonb
   ),
   (
@@ -212,10 +305,10 @@ VALUES
     'RARE',
     '{"hp": 120, "power": 43}'::jsonb,
     '[
-      {"moveId":"container-crush","name":"Container Crush","power":35,"accuracy":100,"pp":28},
-      {"moveId":"compose-wave","name":"Compose Wave","power":41,"accuracy":96,"pp":22},
-      {"moveId":"image-storm","name":"Image Storm","power":46,"accuracy":90,"pp":17},
-      {"moveId":"layer-shield","name":"Layer Shield","power":33,"accuracy":100,"pp":30}
+      {"moveId":"container-crush","name":"Container Slam","power":35,"accuracy":100,"pp":28},
+      {"moveId":"compose-wave","name":"Image Rebuild","power":41,"accuracy":96,"pp":22},
+      {"moveId":"image-storm","name":"Port Punch","power":46,"accuracy":90,"pp":17},
+      {"moveId":"layer-shield","name":"Daemon Drive","power":33,"accuracy":100,"pp":30}
     ]'::jsonb
   ),
   (
@@ -225,36 +318,36 @@ VALUES
     'COMMON',
     '{"hp": 110, "power": 46}'::jsonb,
     '[
-      {"moveId":"jsx-jab","name":"JSX Jab","power":35,"accuracy":100,"pp":30},
-      {"moveId":"hook-slam","name":"Hook Slam","power":43,"accuracy":93,"pp":18},
-      {"moveId":"fiber-flash","name":"Fiber Flash","power":40,"accuracy":95,"pp":22},
-      {"moveId":"state-surge","name":"State Surge","power":49,"accuracy":87,"pp":15}
+      {"moveId":"jsx-jab","name":"Component Crash","power":35,"accuracy":100,"pp":30},
+      {"moveId":"hook-slam","name":"Re-render Chain","power":43,"accuracy":93,"pp":18},
+      {"moveId":"fiber-flash","name":"Virtual DOM Hit","power":40,"accuracy":95,"pp":22},
+      {"moveId":"state-surge","name":"Hot Reload","power":49,"accuracy":87,"pp":15}
     ]'::jsonb
   ),
   (
     'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa5',
-    'golang',
-    'Golang',
-    'RARE',
+    'claude',
+    'Claude',
+    'LEGENDARY',
     '{"hp": 118, "power": 44}'::jsonb,
     '[
-      {"moveId":"goroutine-gale","name":"Goroutine Gale","power":37,"accuracy":100,"pp":26},
-      {"moveId":"channel-clash","name":"Channel Clash","power":45,"accuracy":91,"pp":18},
-      {"moveId":"mutex-maul","name":"Mutex Maul","power":42,"accuracy":95,"pp":20},
-      {"moveId":"pointer-pulse","name":"Pointer Pulse","power":48,"accuracy":89,"pp":16}
+      {"moveId":"goroutine-gale","name":"Routine Draft","power":37,"accuracy":100,"pp":26},
+      {"moveId":"channel-clash","name":"Polished Deliverable","power":45,"accuracy":91,"pp":18},
+      {"moveId":"mutex-maul","name":"Calm Response","power":42,"accuracy":95,"pp":20},
+      {"moveId":"pointer-pulse","name":"Instant Answer","power":48,"accuracy":89,"pp":16}
     ]'::jsonb
   ),
   (
     'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa6',
-    'redis',
-    'Redis',
+    'recursion',
+    'Recursion',
     'COMMON',
     '{"hp": 106, "power": 47}'::jsonb,
     '[
-      {"moveId":"cache-crash","name":"Cache Crash","power":36,"accuracy":100,"pp":28},
-      {"moveId":"pubsub-pulse","name":"PubSub Pulse","power":44,"accuracy":93,"pp":18},
-      {"moveId":"ttl-tornado","name":"TTL Tornado","power":41,"accuracy":95,"pp":20},
-      {"moveId":"key-sweep","name":"Key Sweep","power":46,"accuracy":90,"pp":17}
+      {"moveId":"cache-crash","name":"Self-Call","power":36,"accuracy":100,"pp":28},
+      {"moveId":"pubsub-pulse","name":"Base Case Restore","power":44,"accuracy":93,"pp":18},
+      {"moveId":"ttl-tornado","name":"Recursive Tap","power":41,"accuracy":95,"pp":20},
+      {"moveId":"key-sweep","name":"Return Value","power":46,"accuracy":90,"pp":17}
     ]'::jsonb
   ),
   (
@@ -265,9 +358,9 @@ VALUES
     '{"hp": 124, "power": 50}'::jsonb,
     '[
       {"moveId":"prompt-burst","name":"Prompt Burst","power":40,"accuracy":95,"pp":18},
-      {"moveId":"context-guard","name":"Context Guard","power":44,"accuracy":92,"pp":16},
-      {"moveId":"token-nova","name":"Token Nova","power":48,"accuracy":88,"pp":14},
-      {"moveId":"reasoning-wave","name":"Reasoning Wave","power":42,"accuracy":94,"pp":17}
+      {"moveId":"context-guard","name":"Hallucination Cannon","power":130,"accuracy":92,"pp":16},
+      {"moveId":"token-nova","name":"Token Stream","power":48,"accuracy":88,"pp":14},
+      {"moveId":"reasoning-wave","name":"Context Refresh","power":42,"accuracy":94,"pp":17}
     ]'::jsonb
   ),
   (
@@ -277,10 +370,10 @@ VALUES
     'RARE',
     '{"hp": 116, "power": 49}'::jsonb,
     '[
-      {"moveId":"pointer-pierce","name":"Pointer Pierce","power":39,"accuracy":95,"pp":18},
-      {"moveId":"template-burst","name":"Template Burst","power":45,"accuracy":90,"pp":15},
-      {"moveId":"memory-wall","name":"Memory Wall","power":37,"accuracy":97,"pp":20},
-      {"moveId":"compile-crash","name":"Compile Crash","power":43,"accuracy":92,"pp":16}
+      {"moveId":"pointer-pierce","name":"Hello World!","power":39,"accuracy":95,"pp":18},
+      {"moveId":"template-burst","name":"Int Main","power":45,"accuracy":90,"pp":15},
+      {"moveId":"memory-wall","name":"Pointer Strike","power":37,"accuracy":97,"pp":20},
+      {"moveId":"compile-crash","name":"Using Namespace STD","power":43,"accuracy":92,"pp":16}
     ]'::jsonb
   ),
   (
@@ -290,26 +383,31 @@ VALUES
     'COMMON',
     '{"hp": 114, "power": 46}'::jsonb,
     '[
-      {"moveId":"jvm-beam","name":"JVM Beam","power":36,"accuracy":97,"pp":21},
-      {"moveId":"bytecode-break","name":"Bytecode Break","power":42,"accuracy":92,"pp":17},
-      {"moveId":"spring-shield","name":"Spring Shield","power":38,"accuracy":95,"pp":19},
-      {"moveId":"thread-barrage","name":"Thread Barrage","power":41,"accuracy":93,"pp":18}
+      {"moveId":"jvm-beam","name":"Bytecode Blast","power":36,"accuracy":97,"pp":21},
+      {"moveId":"bytecode-break","name":"JIT Amplifier","power":42,"accuracy":92,"pp":17},
+      {"moveId":"spring-shield","name":"Class Cast","power":38,"accuracy":95,"pp":19},
+      {"moveId":"thread-barrage","name":"Garbage Collection","power":41,"accuracy":93,"pp":18}
     ]'::jsonb
   ),
   (
     'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaa10',
-    'recursion',
-    'Recursion',
+    'gemini',
+    'Gemini',
     'LEGENDARY',
     '{"hp": 126, "power": 52}'::jsonb,
     '[
-      {"moveId":"base-case","name":"Base Case","power":40,"accuracy":96,"pp":19},
-      {"moveId":"call-stack","name":"Call Stack","power":46,"accuracy":90,"pp":15},
-      {"moveId":"infinite-echo","name":"Infinite Echo","power":50,"accuracy":86,"pp":13},
-      {"moveId":"self-similar-strike","name":"Self Similar Strike","power":44,"accuracy":92,"pp":16}
+      {"moveId":"base-case","name":"Data From Chrome","power":40,"accuracy":96,"pp":19},
+      {"moveId":"call-stack","name":"Model Recovery","power":46,"accuracy":90,"pp":15},
+      {"moveId":"infinite-echo","name":"Inference Pulse","power":50,"accuracy":86,"pp":13},
+      {"moveId":"self-similar-strike","name":"Output Refinement","power":44,"accuracy":92,"pp":16}
     ]'::jsonb
   )
-ON CONFLICT (term_key) DO NOTHING;
+ON CONFLICT (id) DO UPDATE SET
+  term_key = EXCLUDED.term_key,
+  name = EXCLUDED.name,
+  rarity = EXCLUDED.rarity,
+  base_stats = EXCLUDED.base_stats,
+  moves = EXCLUDED.moves;
 
 INSERT INTO owned_terms (id, user_id, term_definition_id, nickname, level, xp, current_hp, max_hp, power)
 VALUES
@@ -317,6 +415,6 @@ VALUES
   ('bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbb002', '11111111-1111-1111-1111-111111111111', 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa2', 'Gitty', 8, 0, 108, 108, 48),
   ('bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbb003', '11111111-1111-1111-1111-111111111111', 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa3', 'Dock', 8, 0, 120, 120, 43),
   ('bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbb004', '22222222-2222-2222-2222-222222222222', 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa4', 'Reacty', 8, 0, 110, 110, 46),
-  ('bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbb005', '22222222-2222-2222-2222-222222222222', 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa5', 'GoGo', 8, 0, 118, 118, 44),
+  ('bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbb005', '22222222-2222-2222-2222-222222222222', 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa5', 'Claudey', 8, 0, 118, 118, 44),
   ('bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbb006', '22222222-2222-2222-2222-222222222222', 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa6', 'Redi', 8, 0, 106, 106, 47)
 ON CONFLICT (id) DO NOTHING;
