@@ -26,23 +26,32 @@ function xpThresholdForLevel(level: number): number {
   return MAX_TERM_XP
 }
 
-function xpToNextLevel(level: number): number {
-  if (level >= MAX_TERM_LEVEL) return 0
-  return 10 * level * level
+function clampXP(xp: number): number {
+  return Math.max(0, Math.min(xp, MAX_TERM_XP))
 }
 
-function xpProgress(level: number, xp: number): { percent: number; label: string } {
+function xpProgress(level: number, xp: number): { percent: number; xpLabel: string; toNextLabel: string } {
   const normalizedLevel = Math.max(1, Math.min(level, MAX_TERM_LEVEL))
-  const normalizedXP = Math.max(0, Math.min(xp, MAX_TERM_XP))
+  const normalizedXP = clampXP(xp)
   if (normalizedLevel >= MAX_TERM_LEVEL) {
-    return { percent: 100, label: `XP: ${normalizedXP}/${MAX_TERM_XP} (MAX)` }
+    return {
+      percent: 100,
+      xpLabel: `XP ${normalizedXP}/${MAX_TERM_XP}`,
+      toNextLabel: 'XP to next: 0 (MAX)',
+    }
   }
 
   const levelStartXP = xpThresholdForLevel(normalizedLevel)
-  const needed = xpToNextLevel(normalizedLevel)
-  const gained = Math.max(0, Math.min(normalizedXP - levelStartXP, needed))
-  const percent = needed > 0 ? (gained / needed) * 100 : 100
-  return { percent, label: `XP to next: ${gained}/${needed}` }
+  const nextLevelStartXP = xpThresholdForLevel(normalizedLevel + 1)
+  const span = Math.max(1, nextLevelStartXP - levelStartXP)
+  const extraXP = Math.max(0, Math.min(normalizedXP - levelStartXP, span))
+  const remainingToNext = Math.max(0, nextLevelStartXP - normalizedXP)
+  const percent = (extraXP / span) * 100
+  return {
+    percent,
+    xpLabel: `XP ${normalizedXP}/${MAX_TERM_XP}`,
+    toNextLabel: `XP to next: ${remainingToNext}`,
+  }
 }
 
 export function InventoryPanel({ terms, selectedTermIds, selectionError, onToggleTermSelection }: InventoryPanelProps) {
@@ -53,7 +62,7 @@ export function InventoryPanel({ terms, selectedTermIds, selectionError, onToggl
     [hoveredTermId, terms],
   )
   const hoveredTermXP = useMemo(
-    () => (hoveredTerm ? xpProgress(hoveredTerm.level, hoveredTerm.xp) : { percent: 0, label: '' }),
+    () => (hoveredTerm ? xpProgress(hoveredTerm.level, hoveredTerm.xp) : { percent: 0, xpLabel: '', toNextLabel: '' }),
     [hoveredTerm],
   )
 
@@ -105,7 +114,7 @@ export function InventoryPanel({ terms, selectedTermIds, selectionError, onToggl
           <p className="term-hover-meta">{termDescription(hoveredTerm.termKey || hoveredTerm.name)}</p>
           <div className="term-stat-row">
             <span>Level {hoveredTerm.level}</span>
-            <span>XP {hoveredTerm.xp}</span>
+            <span>{hoveredTermXP.xpLabel}</span>
             <span>HP {hoveredTerm.currentHp}/{hoveredTerm.maxHp}</span>
           </div>
           <div className="term-hp-bar">
@@ -114,7 +123,7 @@ export function InventoryPanel({ terms, selectedTermIds, selectionError, onToggl
               style={{ width: `${hoveredTermXP.percent}%` }}
             />
           </div>
-          <p className="term-hover-meta">{hoveredTermXP.label}</p>
+          <p className="term-hover-meta">{hoveredTermXP.toNextLabel}</p>
           <p className="term-hover-meta">Moves: {hoveredTerm.moves.join(', ')}</p>
         </div>
       ) : (

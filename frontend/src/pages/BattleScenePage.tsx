@@ -131,6 +131,33 @@ function findActiveSideByTermName(state: BattleState, termName: string | null): 
   return null
 }
 
+function resolveDamageTargetSide(state: BattleState, event: BattleEvent): BattleSideState | null {
+  // Damage events are emitted by the acting side; damage target is the opponent side.
+  const { opponent } = sidePairForActor(state, event.actorPlayerId)
+  if (opponent) {
+    return opponent
+  }
+  return findActiveSideByTermName(state, parseDamageTargetName(event.message))
+}
+
+function resolveHealTargetSide(state: BattleState, event: BattleEvent): BattleSideState | null {
+  // Heal events are emitted by the side being healed.
+  const { actor } = sidePairForActor(state, event.actorPlayerId)
+  if (actor) {
+    return actor
+  }
+  return findActiveSideByTermName(state, parseHealTargetName(event.message))
+}
+
+function resolvePoisonTargetSide(state: BattleState, event: BattleEvent): BattleSideState | null {
+  // Poison tick events are emitted by the poisoned side.
+  const { actor } = sidePairForActor(state, event.actorPlayerId)
+  if (actor) {
+    return actor
+  }
+  return findActiveSideByTermName(state, parsePoisonTargetName(event.message))
+}
+
 function applyDamageToActive(side: BattleSideState, amount: number): boolean {
   if (!Number.isFinite(amount) || amount <= 0) return false
   const index = side.activeTermIndex
@@ -185,35 +212,23 @@ function applyEventToSimulation(state: BattleState, event: BattleEvent): boolean
     case 'DAMAGE_APPLIED': {
       const amount = parseDamageAmount(event.message)
       if (amount <= 0) return false
-      const parsedTargetSide = findActiveSideByTermName(state, parseDamageTargetName(event.message))
-      if (parsedTargetSide) {
-        return applyDamageToActive(parsedTargetSide, amount)
-      }
-      const { opponent } = sidePairForActor(state, event.actorPlayerId)
-      if (!opponent) return false
-      return applyDamageToActive(opponent, amount)
+      const target = resolveDamageTargetSide(state, event)
+      if (!target) return false
+      return applyDamageToActive(target, amount)
     }
     case 'HEAL_APPLIED': {
       const amount = parseHealAmount(event.message)
       if (amount <= 0) return false
-      const parsedTargetSide = findActiveSideByTermName(state, parseHealTargetName(event.message))
-      if (parsedTargetSide) {
-        return applyHealToActive(parsedTargetSide, amount)
-      }
-      const { actor } = sidePairForActor(state, event.actorPlayerId)
-      if (!actor) return false
-      return applyHealToActive(actor, amount)
+      const target = resolveHealTargetSide(state, event)
+      if (!target) return false
+      return applyHealToActive(target, amount)
     }
     case 'STATUS_TICK': {
       const amount = parsePoisonAmount(event.message)
       if (amount <= 0) return false
-      const parsedTargetSide = findActiveSideByTermName(state, parsePoisonTargetName(event.message))
-      if (parsedTargetSide) {
-        return applyDamageToActive(parsedTargetSide, amount)
-      }
-      const { actor } = sidePairForActor(state, event.actorPlayerId)
-      if (!actor) return false
-      return applyDamageToActive(actor, amount)
+      const target = resolvePoisonTargetSide(state, event)
+      if (!target) return false
+      return applyDamageToActive(target, amount)
     }
     case 'TERM_FAINTED': {
       const { actor } = sidePairForActor(state, event.actorPlayerId)

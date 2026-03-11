@@ -76,6 +76,9 @@ func main() {
 	if err := userRepo.BackfillOwnedTermsCatalogStats(ctx); err != nil {
 		log.Fatalf("owned term catalog stat backfill failed: %v", err)
 	}
+	if err := userRepo.BackfillOwnedTermsXPToCumulativeModel(ctx); err != nil {
+		log.Fatalf("owned term xp backfill failed: %v", err)
+	}
 
 	hub := realtime.NewBattleHub()
 	battleService := battle.NewService(battle.ServiceConfig{

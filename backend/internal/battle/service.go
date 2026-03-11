@@ -261,6 +261,7 @@ func (s *Service) CreateWildBattle(ctx context.Context, playerID string, encount
 	level := encounter.Level
 	termKey := normalizeTermKey(species)
 	wildStats := GenerateTermStatsForTerm(termKey, level)
+	wildXP := XPThresholdForLevel(level)
 
 	wildSide := BattleSideState{
 		PlayerID:    "wild:" + encounter.ID,
@@ -274,7 +275,7 @@ func (s *Service) CreateWildBattle(ctx context.Context, playerID string, encount
 				TermKey:     termKey,
 				Rarity:      "WILD",
 				Level:       level,
-				XP:          0,
+				XP:          wildXP,
 				HP:          wildStats.MaxHP,
 				MaxHP:       wildStats.MaxHP,
 				Power:       wildStats.Power,
@@ -981,14 +982,14 @@ func defaultWildMoves(species string) []BattleMove {
 	}
 }
 
-func computeWildBattleRewardXP(battleID string, playerLevel int, wildLevel int) int {
-	playerLevel = ClampLevel(playerLevel)
+func computeWildBattleRewardXP(battleID string, winningTermLevel int, wildLevel int) int {
+	winningTermLevel = ClampLevel(winningTermLevel)
 	wildLevel = ClampLevel(wildLevel)
 	if wildLevel > 4 {
 		wildLevel = 4
 	}
-	multiplier := deterministicRange(fmt.Sprintf("%s:%d:%d:wild-reward-multiplier", battleID, playerLevel, wildLevel), 2, 4)
-	return (playerLevel + wildLevel) * multiplier
+	multiplier := deterministicRange(fmt.Sprintf("%s:%d:%d:wild-reward-multiplier", battleID, winningTermLevel, wildLevel), 2, 4)
+	return (winningTermLevel + wildLevel) * multiplier
 }
 
 func deterministicRange(seed string, minValue int, maxValue int) int {

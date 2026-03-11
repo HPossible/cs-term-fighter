@@ -703,6 +703,60 @@ func (r *UserRepo) BackfillOwnedTermsCatalogStats(ctx context.Context) error {
 	return tx.Commit(ctx)
 }
 
+func (r *UserRepo) BackfillOwnedTermsXPToCumulativeModel(ctx context.Context) error {
+	tx, err := r.db.BeginTx(ctx, pgx.TxOptions{})
+	if err != nil {
+		return err
+	}
+	defer func() {
+		_ = tx.Rollback(ctx)
+	}()
+
+	if _, err := tx.Exec(ctx, `
+		CREATE TABLE IF NOT EXISTS app_migrations (
+			name TEXT PRIMARY KEY,
+			applied_at TIMESTAMPTZ NOT NULL DEFAULT now()
+		)
+	`); err != nil {
+		return err
+	}
+
+	const migrationName = "owned_terms_xp_to_cumulative_v1"
+	var alreadyApplied bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM app_migrations WHERE name = $1)`, migrationName).Scan(&alreadyApplied); err != nil {
+		return err
+	}
+	if alreadyApplied {
+		return tx.Commit(ctx)
+	}
+
+	// Normalize legacy XP to the cumulative-threshold model while preserving level.
+	// Thresholds: L1=0, L2=10, L3=50, L4=140, L5=300.
+	if _, err := tx.Exec(ctx, `
+		UPDATE owned_terms
+		SET
+			level = CASE
+				WHEN level < 1 THEN 1
+				WHEN level > 5 THEN 5
+				ELSE level
+			END,
+			xp = CASE
+				WHEN level <= 1 THEN 0
+				WHEN level = 2 THEN 10
+				WHEN level = 3 THEN 50
+				WHEN level = 4 THEN 140
+				ELSE 300
+			END
+	`); err != nil {
+		return err
+	}
+
+	if _, err := tx.Exec(ctx, `INSERT INTO app_migrations(name) VALUES ($1) ON CONFLICT (name) DO NOTHING`, migrationName); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
 func (r *UserRepo) ApplyWildBattleOutcome(ctx context.Context, outcome battle.WildBattleOutcome) error {
 	winnerID := strings.TrimSpace(outcome.WinnerPlayerID)
 	if winnerID == "" {
@@ -765,17 +819,16 @@ func (r *UserRepo) applyXPToOwnedTermsTx(ctx context.Context, tx pgx.Tx, userID 
 		return nil
 	}
 	for _, ownedTermID := range ownedTermIDs {
-		var level int
 		var xp int
 		var termKey string
 		var termName string
 		err := tx.QueryRow(ctx, `
-			SELECT ot.level, ot.xp, COALESCE(td.term_key, ''), COALESCE(td.name, '')
+			SELECT ot.xp, COALESCE(td.term_key, ''), COALESCE(td.name, '')
 			FROM owned_terms ot
 			JOIN term_definitions td ON td.id = ot.term_definition_id
 			WHERE ot.id = $1::uuid AND ot.user_id = $2::uuid
 			FOR UPDATE
-		`, ownedTermID, userID).Scan(&level, &xp, &termKey, &termName)
+		`, ownedTermID, userID).Scan(&xp, &termKey, &termName)
 		if errors.Is(err, pgx.ErrNoRows) {
 			continue
 		}
@@ -799,7 +852,7 @@ func (r *UserRepo) applyXPToOwnedTermsTx(ctx context.Context, tx pgx.Tx, userID 
 	return nil
 }
 
-func (r *UserRepo) captureOrMergeWildTermTx(ctx context.Context, tx pgx.Tx, userID string, termKey string, wildLevel int, mergeXPGain int) error {
+func (r *UserRepo) captureOrMergeWildTermTx(ctx context.Context, tx pgx.Tx, userID string, termKey string, _ int, mergeXPGain int) error {
 	var termDefinitionID string
 	if err := tx.QueryRow(ctx, `SELECT id::text FROM term_definitions WHERE term_key = $1`, termKey).Scan(&termDefinitionID); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -834,10 +887,7 @@ func (r *UserRepo) captureOrMergeWildTermTx(ctx context.Context, tx pgx.Tx, user
 	}
 
 	ownedTermID := uuid.NewString()
-	capturedLevel := battle.ClampLevel(wildLevel)
-	if capturedLevel > 4 {
-		capturedLevel = 4
-	}
+	capturedLevel := 1
 	stats := battle.GenerateTermStatsForTerm(termKey, capturedLevel)
 
 	commandTag, err := tx.Exec(ctx, `
@@ -862,5 +912,5 @@ func (r *UserRepo) captureOrMergeWildTermTx(ctx context.Context, tx pgx.Tx, user
 	}
 
 	// Handle concurrent capture by applying merge XP to the term that won the race.
-	return r.captureOrMergeWildTermTx(ctx, tx, userID, termKey, wildLevel, mergeXPGain)
+	return r.captureOrMergeWildTermTx(ctx, tx, userID, termKey, 1, mergeXPGain)
 }
