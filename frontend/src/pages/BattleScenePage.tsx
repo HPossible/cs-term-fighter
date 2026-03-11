@@ -30,8 +30,251 @@ import { forfeitBattle, getBattle, selectActiveTerm, submitMove } from '../lib/b
 import { readTransitionToken, usePageTransition } from '../lib/pageTransitionHooks'
 import { battleReducer, initialBattleViewState, resolveBattleSides } from '../lib/battleReducer'
 import { connectBattleSocket } from '../lib/battleSocket'
-import type { BattleActionMode, BattleState } from '../types/battle'
+import type { BattleActionMode, BattleEvent, BattleSideState, BattleState } from '../types/battle'
 import '../styles/battle.css'
+
+function cloneBattleState(battle: BattleState): BattleState {
+  return JSON.parse(JSON.stringify(battle)) as BattleState
+}
+
+function eventKeyForPresentation(battleId: string, event: BattleEvent, index: number): string {
+  return `${battleId}:${index}:${event.occurredAt}:${event.type}:${event.actorPlayerId ?? ''}`
+}
+
+function notificationIdForEvent(battleId: string, event: BattleEvent, index: number): string | null {
+  const key = eventKeyForPresentation(battleId, event, index)
+  if (event.type === 'DAMAGE_APPLIED') return `damage:${key}`
+  if (event.type === 'HEAL_APPLIED' || event.type === 'STATUS_TICK' || event.type === 'EFFECT_APPLIED') return `effect:${key}`
+  if (event.type === 'TERM_FAINTED') return `faint:${key}`
+  if (event.type === 'MOVE_MISSED') return `move-missed:${key}`
+  return null
+}
+
+function parseDamageAmount(message: string): number {
+  const match = /took\s+(\d+)\s+(?:rebound\s+)?damage/i.exec(message)
+  return match ? Math.max(0, Number.parseInt(match[1] ?? '0', 10)) : 0
+}
+
+function parseDamageTargetName(message: string): string | null {
+  const match = /^(.+?)\s+took\s+\d+\s+(?:rebound\s+)?damage/i.exec(message.trim())
+  const termName = (match?.[1] ?? '').trim()
+  return termName.length > 0 ? termName : null
+}
+
+function parseHealAmount(message: string): number {
+  const healed = /healed\s+(\d+)\s*hp/i.exec(message)
+  if (healed) return Math.max(0, Number.parseInt(healed[1] ?? '0', 10))
+  const rollback = /rolled back\s+(\d+)\s*hp/i.exec(message)
+  if (rollback) return Math.max(0, Number.parseInt(rollback[1] ?? '0', 10))
+  const drain = /drained\s+(\d+)\s*hp/i.exec(message)
+  if (drain) return Math.max(0, Number.parseInt(drain[1] ?? '0', 10))
+  return 0
+}
+
+function parseHealTargetName(message: string): string | null {
+  const match = /^(.+?)\s+(?:healed|rolled back|drained)\s+\d+\s*hp/i.exec(message.trim())
+  const termName = (match?.[1] ?? '').trim()
+  return termName.length > 0 ? termName : null
+}
+
+function parsePoisonAmount(message: string): number {
+  const match = /took\s+(\d+)\s+poison\s+damage/i.exec(message)
+  return match ? Math.max(0, Number.parseInt(match[1] ?? '0', 10)) : 0
+}
+
+function parsePoisonTargetName(message: string): string | null {
+  const match = /^(.+?)\s+took\s+\d+\s+poison\s+damage/i.exec(message.trim())
+  const termName = (match?.[1] ?? '').trim()
+  return termName.length > 0 ? termName : null
+}
+
+function parseSwitchedTermName(message: string): string | null {
+  const match = /switched to (.+)$/i.exec(message.trim())
+  const termName = (match?.[1] ?? '').trim()
+  return termName.length > 0 ? termName : null
+}
+
+function termMatchesName(term: { name: string; nickname?: string }, rawName: string): boolean {
+  const target = rawName.trim().toLowerCase()
+  if (target.length === 0) return false
+  if (term.name.trim().toLowerCase() === target) return true
+  if ((term.nickname ?? '').trim().toLowerCase() === target) return true
+  return false
+}
+
+function findTermIndexByName(side: BattleSideState, termName: string): number {
+  return side.terms.findIndex((term) => termMatchesName(term, termName))
+}
+
+function sidePairForActor(state: BattleState, actorPlayerId: string | undefined): {
+  actor: BattleSideState | null
+  opponent: BattleSideState | null
+} {
+  if (!actorPlayerId) {
+    return { actor: null, opponent: null }
+  }
+  if (state.playerA.playerId === actorPlayerId) {
+    return { actor: state.playerA, opponent: state.playerB }
+  }
+  if (state.playerB.playerId === actorPlayerId) {
+    return { actor: state.playerB, opponent: state.playerA }
+  }
+  return { actor: null, opponent: null }
+}
+
+function findActiveSideByTermName(state: BattleState, termName: string | null): BattleSideState | null {
+  if (!termName) return null
+  const a = state.playerA.terms[state.playerA.activeTermIndex]
+  if (a && termMatchesName(a, termName)) return state.playerA
+  const b = state.playerB.terms[state.playerB.activeTermIndex]
+  if (b && termMatchesName(b, termName)) return state.playerB
+  return null
+}
+
+function resolveDamageTargetSide(state: BattleState, event: BattleEvent): BattleSideState | null {
+  // Damage events are emitted by the acting side; damage target is the opponent side.
+  const { opponent } = sidePairForActor(state, event.actorPlayerId)
+  if (opponent) {
+    return opponent
+  }
+  return findActiveSideByTermName(state, parseDamageTargetName(event.message))
+}
+
+function resolveHealTargetSide(state: BattleState, event: BattleEvent): BattleSideState | null {
+  // Heal events are emitted by the side being healed.
+  const { actor } = sidePairForActor(state, event.actorPlayerId)
+  if (actor) {
+    return actor
+  }
+  return findActiveSideByTermName(state, parseHealTargetName(event.message))
+}
+
+function resolvePoisonTargetSide(state: BattleState, event: BattleEvent): BattleSideState | null {
+  // Poison tick events are emitted by the poisoned side.
+  const { actor } = sidePairForActor(state, event.actorPlayerId)
+  if (actor) {
+    return actor
+  }
+  return findActiveSideByTermName(state, parsePoisonTargetName(event.message))
+}
+
+function applyDamageToActive(side: BattleSideState, amount: number): boolean {
+  if (!Number.isFinite(amount) || amount <= 0) return false
+  const index = side.activeTermIndex
+  if (index < 0 || index >= side.terms.length) return false
+  const term = side.terms[index]
+  const nextHp = Math.max(0, term.hp - Math.floor(amount))
+  const changed = nextHp !== term.hp
+  term.hp = nextHp
+  term.fainted = term.hp <= 0
+  return changed
+}
+
+function applyHealToActive(side: BattleSideState, amount: number): boolean {
+  if (!Number.isFinite(amount) || amount <= 0) return false
+  const index = side.activeTermIndex
+  if (index < 0 || index >= side.terms.length) return false
+  const term = side.terms[index]
+  const nextHp = Math.min(term.maxHp, term.hp + Math.floor(amount))
+  const changed = nextHp !== term.hp
+  term.hp = nextHp
+  if (term.hp > 0) {
+    term.fainted = false
+  }
+  return changed
+}
+
+function copyRuntimeState(source: BattleState, target: BattleState) {
+  const copySide = (from: BattleSideState, to: BattleSideState) => {
+    to.activeTermIndex = from.activeTermIndex
+    const limit = Math.min(from.terms.length, to.terms.length)
+    for (let i = 0; i < limit; i += 1) {
+      to.terms[i].hp = from.terms[i].hp
+      to.terms[i].fainted = from.terms[i].fainted
+    }
+  }
+  copySide(source.playerA, target.playerA)
+  copySide(source.playerB, target.playerB)
+}
+
+function applyEventToSimulation(state: BattleState, event: BattleEvent): boolean {
+  switch (event.type) {
+    case 'TERM_SWITCHED': {
+      const { actor } = sidePairForActor(state, event.actorPlayerId)
+      const switchedTerm = parseSwitchedTermName(event.message)
+      if (!actor || !switchedTerm) return false
+      const nextIndex = findTermIndexByName(actor, switchedTerm)
+      if (nextIndex >= 0) {
+        actor.activeTermIndex = nextIndex
+      }
+      return false
+    }
+    case 'DAMAGE_APPLIED': {
+      const amount = parseDamageAmount(event.message)
+      if (amount <= 0) return false
+      const target = resolveDamageTargetSide(state, event)
+      if (!target) return false
+      return applyDamageToActive(target, amount)
+    }
+    case 'HEAL_APPLIED': {
+      const amount = parseHealAmount(event.message)
+      if (amount <= 0) return false
+      const target = resolveHealTargetSide(state, event)
+      if (!target) return false
+      return applyHealToActive(target, amount)
+    }
+    case 'STATUS_TICK': {
+      const amount = parsePoisonAmount(event.message)
+      if (amount <= 0) return false
+      const target = resolvePoisonTargetSide(state, event)
+      if (!target) return false
+      return applyDamageToActive(target, amount)
+    }
+    case 'TERM_FAINTED': {
+      const { actor } = sidePairForActor(state, event.actorPlayerId)
+      if (!actor) return false
+      const index = actor.activeTermIndex
+      if (index < 0 || index >= actor.terms.length) return false
+      actor.terms[index].hp = 0
+      actor.terms[index].fainted = true
+      return true
+    }
+    default:
+      return false
+  }
+}
+
+function buildHpPresentationStages(
+  previous: BattleState | null,
+  next: BattleState,
+): PendingBattlePresentation[] {
+  if (!previous || previous.battleId !== next.battleId || previous.version >= next.version) {
+    return []
+  }
+
+  const staged: PendingBattlePresentation[] = []
+  const simulated = cloneBattleState(previous)
+  const startEventIndex = Math.min(previous.events.length, next.events.length)
+
+  for (let i = startEventIndex; i < next.events.length; i += 1) {
+    const event = next.events[i]
+    const hpChanged = applyEventToSimulation(simulated, event)
+    if (!hpChanged) {
+      continue
+    }
+    const notificationId = notificationIdForEvent(next.battleId, event, i)
+    if (!notificationId) {
+      continue
+    }
+    const checkpoint = cloneBattleState(next)
+    copyRuntimeState(simulated, checkpoint)
+    staged.push({
+      battle: checkpoint,
+      releaseOnNotificationId: notificationId,
+    })
+  }
+  return staged
+}
 
 export function BattleScenePage() {
   const location = useLocation()
@@ -59,6 +302,7 @@ export function BattleScenePage() {
   const pendingActionModeRef = useRef<BattleActionMode | null>(null)
   const notificationInProgressRef = useRef(false)
   const battleMusicRef = useRef<HTMLAudioElement | null>(null)
+  const previousAuthoritativeBattleRef = useRef<BattleState | null>(null)
 
   const scopedAuthoritativeBattle = view.battle?.battleId === battleId ? view.battle : null
   const activeNotification = notificationQueue[0] ?? null
@@ -106,12 +350,7 @@ export function BattleScenePage() {
     }
 
     const next = released.released[released.released.length - 1]
-    setPresentedBattle((current) => {
-      if (current?.battleId === next.battleId && current.version === next.version) {
-        return current
-      }
-      return next
-    })
+    setPresentedBattle(next)
   }
 
   useEffect(() => {
@@ -172,6 +411,7 @@ export function BattleScenePage() {
     localNotificationSeqRef.current = 1
     pendingPresentationsRef.current = []
     pendingActionModeRef.current = null
+    previousAuthoritativeBattleRef.current = null
     setNotificationQueue([])
     setTypedChars(0)
     setPresentedBattle(null)
@@ -213,12 +453,20 @@ export function BattleScenePage() {
     }
 
     const consumedLocalNotificationId = consumePendingLocalActionsForSnapshot(delta.consumedSuppressedSelfActionCount)
-    const releaseOnNotificationId = consumedLocalNotificationId ?? delta.actionNotificationId
+    const hpStages = buildHpPresentationStages(previousAuthoritativeBattleRef.current, scopedAuthoritativeBattle)
+    let releaseOnNotificationId = consumedLocalNotificationId ?? delta.actionNotificationId
+    for (const stage of hpStages) {
+      pendingPresentationsRef.current = enqueueBattlePresentation(pendingPresentationsRef.current, stage)
+    }
+    if (hpStages.length > 0) {
+      releaseOnNotificationId = hpStages[hpStages.length - 1].releaseOnNotificationId
+    }
 
     pendingPresentationsRef.current = enqueueBattlePresentation(pendingPresentationsRef.current, {
       battle: scopedAuthoritativeBattle,
       releaseOnNotificationId,
     })
+    previousAuthoritativeBattleRef.current = scopedAuthoritativeBattle
 
     releasePendingPresentations()
   }, [scopedAuthoritativeBattle, currentUserId])
@@ -228,6 +476,7 @@ export function BattleScenePage() {
       return
     }
     pendingPresentationsRef.current = []
+    previousAuthoritativeBattleRef.current = null
     setPresentedBattle(null)
   }, [scopedAuthoritativeBattle])
 
@@ -433,7 +682,7 @@ export function BattleScenePage() {
     let token: string | null = null
     try {
       token = await beginCover('Returning to world...')
-      if (forfeitFirst && scopedAuthoritativeBattle && rawMe && scopedAuthoritativeBattle.status !== 'COMPLETED') {
+      if (forfeitFirst && scopedAuthoritativeBattle && rawMe) {
         await forfeitBattle(scopedAuthoritativeBattle.battleId)
       }
       navigate(worldTarget, { state: { transitionToken: token } })
@@ -451,7 +700,7 @@ export function BattleScenePage() {
   }
 
   const handleForfeitToWorld = async () => {
-    if (!scopedAuthoritativeBattle || !rawMe || scopedAuthoritativeBattle.status === 'COMPLETED') {
+    if (!scopedAuthoritativeBattle || !rawMe) {
       await transitionBackToWorld(false)
       return
     }
@@ -522,6 +771,7 @@ export function BattleScenePage() {
                         )
                         queueLocalActionNotification(localNotification)
                         localMoveSuppressionsRef.current.push(moveName)
+                        setActionMode('COMMAND')
                         void runAction(() => submitMove(scopedAuthoritativeBattle.battleId, moveId), () => {
                           localMoveSuppressionsRef.current.pop()
                         })

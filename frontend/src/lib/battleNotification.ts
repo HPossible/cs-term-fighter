@@ -5,6 +5,7 @@ export type BattleNotificationKind =
   | 'local_move'
   | 'local_switch'
   | 'enemy_move'
+  | 'effect'
   | 'enemy_switch'
   | 'faint'
   | 'switch_required'
@@ -240,10 +241,42 @@ export function collectEventNotifications(params: {
       const actor = event.actorPlayerId
       const trimmed = event.message.trim()
       const text = trimmed.length === 0 ? 'Move missed!' : trimmed.endsWith('!') ? trimmed : `${trimmed}!`
+      const id = `move-missed:${key}`
       notifications.push({
-        id: `move-missed:${key}`,
+        id,
         text,
         kind: actor === currentUserId ? 'local_move' : 'enemy_move',
+        blocking: true,
+        sourceEventKey: key,
+      })
+      if (actor !== currentUserId && !actionNotificationId) {
+        actionNotificationId = id
+      }
+      continue
+    }
+
+    if (event.type === 'DAMAGE_APPLIED') {
+      const actor = event.actorPlayerId
+      const trimmed = event.message.trim()
+      const text = trimmed.length === 0 ? 'Damage applied.' : trimmed.endsWith('!') ? trimmed : `${trimmed}!`
+      notifications.push({
+        id: `damage:${key}`,
+        text,
+        kind: actor === currentUserId ? 'local_move' : 'effect',
+        blocking: true,
+        sourceEventKey: key,
+      })
+      continue
+    }
+
+    if (event.type === 'HEAL_APPLIED' || event.type === 'STATUS_TICK' || event.type === 'EFFECT_APPLIED') {
+      const actor = event.actorPlayerId
+      const trimmed = event.message.trim()
+      const text = trimmed.length === 0 ? 'Effect resolved.' : trimmed.endsWith('!') ? trimmed : `${trimmed}.`
+      notifications.push({
+        id: `effect:${key}`,
+        text,
+        kind: actor === currentUserId ? 'local_move' : 'effect',
         blocking: true,
         sourceEventKey: key,
       })

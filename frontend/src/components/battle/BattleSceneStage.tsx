@@ -1,5 +1,6 @@
 import type { BattleSideState, BattleTermState } from '../../types/battle'
 import { fallbackTermImageUrl, resolveTermImageUrl } from '../../lib/termImage'
+import { resolveBattleStatusCues } from '../../lib/battleStatusCues'
 
 type BattleSceneStageProps = {
   me: BattleSideState | null
@@ -21,7 +22,12 @@ function displayHp(value: number): number {
   return Math.max(0, Math.round(value))
 }
 
-function renderHud(side: BattleSideState | null, term: BattleTermState | null, tone: 'self' | 'opponent') {
+function renderHud(
+  side: BattleSideState | null,
+  term: BattleTermState | null,
+  tone: 'self' | 'opponent',
+  showStatusCues: boolean,
+) {
   if (!side || !term) {
     return (
       <div className={`battle-term-hud battle-term-hud-${tone}`}>
@@ -47,6 +53,15 @@ function renderHud(side: BattleSideState | null, term: BattleTermState | null, t
       <p className="battle-hud-sub">
         {displayHp(term.hp)}/{term.maxHp}
       </p>
+      {showStatusCues ? (
+        <div className="battle-status-cues" aria-label="Active status cues">
+          {resolveBattleStatusCues(term).map((cue) => (
+            <span key={cue.id} className="battle-status-cue" title={cue.tooltip}>
+              {cue.label}
+            </span>
+          ))}
+        </div>
+      ) : null}
     </div>
   )
 }
@@ -55,35 +70,38 @@ export function BattleSceneStage({ me, opponent, myActiveTerm, opponentActiveTer
   return (
     <section className="battle-stage">
       <div className="battle-stage-glow" aria-hidden="true" />
-      <div className="battle-ground battle-ground-opponent" aria-hidden="true" />
-      <div className="battle-ground battle-ground-self" aria-hidden="true" />
 
-      {renderHud(opponent, opponentActiveTerm, 'opponent')}
-      {renderHud(me, myActiveTerm, 'self')}
+      <article className="battle-combatant battle-combatant-opponent">
+        {renderHud(opponent, opponentActiveTerm, 'opponent', true)}
+        <img
+          className="battle-sprite battle-sprite-opponent"
+          src={resolveTermImageUrl(opponentActiveTerm?.imageUrl, opponentActiveTerm?.termKey, opponentActiveTerm?.name)}
+          alt={opponentActiveTerm?.name || 'Opponent term'}
+          onError={(event) => {
+            const image = event.currentTarget
+            if (image.dataset.fallbackApplied === '1') return
+            image.dataset.fallbackApplied = '1'
+            image.src = PLACEHOLDER_IMAGE
+          }}
+        />
+        <div className="battle-ground battle-ground-opponent" aria-hidden="true" />
+      </article>
 
-      <img
-        className="battle-sprite battle-sprite-opponent"
-        src={resolveTermImageUrl(opponentActiveTerm?.imageUrl, opponentActiveTerm?.termKey, opponentActiveTerm?.name)}
-        alt={opponentActiveTerm?.name || 'Opponent term'}
-        onError={(event) => {
-          const image = event.currentTarget
-          if (image.dataset.fallbackApplied === '1') return
-          image.dataset.fallbackApplied = '1'
-          image.src = PLACEHOLDER_IMAGE
-        }}
-      />
-
-      <img
-        className="battle-sprite battle-sprite-self"
-        src={resolveTermImageUrl(myActiveTerm?.imageUrl, myActiveTerm?.termKey, myActiveTerm?.name)}
-        alt={myActiveTerm?.name || 'Your term'}
-        onError={(event) => {
-          const image = event.currentTarget
-          if (image.dataset.fallbackApplied === '1') return
-          image.dataset.fallbackApplied = '1'
-          image.src = PLACEHOLDER_IMAGE
-        }}
-      />
+      <article className="battle-combatant battle-combatant-self">
+        {renderHud(me, myActiveTerm, 'self', true)}
+        <img
+          className="battle-sprite battle-sprite-self"
+          src={resolveTermImageUrl(myActiveTerm?.imageUrl, myActiveTerm?.termKey, myActiveTerm?.name)}
+          alt={myActiveTerm?.name || 'Your term'}
+          onError={(event) => {
+            const image = event.currentTarget
+            if (image.dataset.fallbackApplied === '1') return
+            image.dataset.fallbackApplied = '1'
+            image.src = PLACEHOLDER_IMAGE
+          }}
+        />
+        <div className="battle-ground battle-ground-self" aria-hidden="true" />
+      </article>
     </section>
   )
 }
