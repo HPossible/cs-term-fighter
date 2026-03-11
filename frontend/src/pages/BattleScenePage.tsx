@@ -756,6 +756,7 @@ export function BattleScenePage() {
                         )
                         queueLocalActionNotification(localNotification)
                         localMoveSuppressionsRef.current.push(moveName)
+                        setActionMode('COMMAND')
                         void runAction(() => submitMove(scopedAuthoritativeBattle.battleId, moveId), () => {
                           localMoveSuppressionsRef.current.pop()
                         })

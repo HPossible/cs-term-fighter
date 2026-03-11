@@ -70,35 +70,38 @@ export function BattleSceneStage({ me, opponent, myActiveTerm, opponentActiveTer
   return (
     <section className="battle-stage">
       <div className="battle-stage-glow" aria-hidden="true" />
-      <div className="battle-ground battle-ground-opponent" aria-hidden="true" />
-      <div className="battle-ground battle-ground-self" aria-hidden="true" />
 
-      {renderHud(opponent, opponentActiveTerm, 'opponent', true)}
-      {renderHud(me, myActiveTerm, 'self', true)}
+      <article className="battle-combatant battle-combatant-opponent">
+        {renderHud(opponent, opponentActiveTerm, 'opponent', true)}
+        <img
+          className="battle-sprite battle-sprite-opponent"
+          src={resolveTermImageUrl(opponentActiveTerm?.imageUrl, opponentActiveTerm?.termKey, opponentActiveTerm?.name)}
+          alt={opponentActiveTerm?.name || 'Opponent term'}
+          onError={(event) => {
+            const image = event.currentTarget
+            if (image.dataset.fallbackApplied === '1') return
+            image.dataset.fallbackApplied = '1'
+            image.src = PLACEHOLDER_IMAGE
+          }}
+        />
+        <div className="battle-ground battle-ground-opponent" aria-hidden="true" />
+      </article>
 
-      <img
-        className="battle-sprite battle-sprite-opponent"
-        src={resolveTermImageUrl(opponentActiveTerm?.imageUrl, opponentActiveTerm?.termKey, opponentActiveTerm?.name)}
-        alt={opponentActiveTerm?.name || 'Opponent term'}
-        onError={(event) => {
-          const image = event.currentTarget
-          if (image.dataset.fallbackApplied === '1') return
-          image.dataset.fallbackApplied = '1'
-          image.src = PLACEHOLDER_IMAGE
-        }}
-      />
-
-      <img
-        className="battle-sprite battle-sprite-self"
-        src={resolveTermImageUrl(myActiveTerm?.imageUrl, myActiveTerm?.termKey, myActiveTerm?.name)}
-        alt={myActiveTerm?.name || 'Your term'}
-        onError={(event) => {
-          const image = event.currentTarget
-          if (image.dataset.fallbackApplied === '1') return
-          image.dataset.fallbackApplied = '1'
-          image.src = PLACEHOLDER_IMAGE
-        }}
-      />
+      <article className="battle-combatant battle-combatant-self">
+        {renderHud(me, myActiveTerm, 'self', true)}
+        <img
+          className="battle-sprite battle-sprite-self"
+          src={resolveTermImageUrl(myActiveTerm?.imageUrl, myActiveTerm?.termKey, myActiveTerm?.name)}
+          alt={myActiveTerm?.name || 'Your term'}
+          onError={(event) => {
+            const image = event.currentTarget
+            if (image.dataset.fallbackApplied === '1') return
+            image.dataset.fallbackApplied = '1'
+            image.src = PLACEHOLDER_IMAGE
+          }}
+        />
+        <div className="battle-ground battle-ground-self" aria-hidden="true" />
+      </article>
     </section>
   )
 }
