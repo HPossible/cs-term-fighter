@@ -47,7 +47,7 @@
 
 .world-header h1 {
   margin: 0;
-  font-size: 1.15rem;
+  font-size: 1.65rem;
   color: var(--pixel-ink);
   font-family: 'Press Start 2P', 'VT323', 'Lucida Console', monospace;
   letter-spacing: 0.03em;
@@ -222,6 +222,13 @@
 .player-battle-button:disabled {
   opacity: 0.6;
   cursor: not-allowed;
+}
+
+.world-logout-button {
+  padding: 1px 8px;
+  font-size: 0.84rem;
+  line-height: 1.2;
+  vertical-align: middle;
 }
 
 .player-battle-button-wide {
