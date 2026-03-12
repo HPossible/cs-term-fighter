@@ -324,3 +324,47 @@ func (r *TermRepo) ListOwnedTerms(ctx context.Context, userID string) ([]battle.
 
 	return terms, nil
 }
+
+func (r *TermRepo) ListWildCatalogTerms(ctx context.Context) ([]battle.WildCatalogTerm, error) {
+	rows, err := r.db.Query(ctx, `
+		SELECT
+			COALESCE(term_key, ''),
+			COALESCE(name, ''),
+			COALESCE(rarity, '')
+		FROM term_definitions
+		ORDER BY LOWER(COALESCE(name, term_key)), COALESCE(name, term_key), term_key
+	`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	terms := make([]battle.WildCatalogTerm, 0, 32)
+	for rows.Next() {
+		var termKey string
+		var name string
+		var rarity string
+		if err := rows.Scan(&termKey, &name, &rarity); err != nil {
+			return nil, err
+		}
+
+		termKey = strings.TrimSpace(termKey)
+		name = strings.TrimSpace(name)
+		if termKey == "" && name == "" {
+			continue
+		}
+		if name == "" {
+			name = termKey
+		}
+
+		terms = append(terms, battle.WildCatalogTerm{
+			TermKey: termKey,
+			Name:    name,
+			Rarity:  strings.TrimSpace(rarity),
+		})
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return terms, nil
+}

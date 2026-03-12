@@ -9,6 +9,7 @@ import {
   generateTerrain,
   getStepDurationMs,
   isWalkable,
+  tileKey,
 } from './worldLogic.js'
 
 const WORLD: WorldConfig = { width: 40, height: 24, tileSize: 28 }
@@ -17,6 +18,10 @@ describe('worldLogic', () => {
   it('clamps positions to world bounds', () => {
     assert.deepEqual(clampPosition({ x: -2, y: 100 }, WORLD), { x: 0, y: 23 })
     assert.deepEqual(clampPosition({ x: 8, y: 9 }, WORLD), { x: 8, y: 9 })
+  })
+
+  it('formats tile keys from positions', () => {
+    assert.equal(tileKey({ x: 3, y: 9 }), '3,9')
   })
 
   it('marks water and bridges as walkable but trees and rocks as blocked', () => {

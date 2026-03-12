@@ -35,6 +35,35 @@ Git,18,60,47,Branch Slash|Rebase Wave|Cherry-Pick
 	}
 }
 
+func TestLoadEncounterTemplatesFromFile_NameOnlyFallback(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	path := filepath.Join(dir, "encounters.txt")
+	writeTextFile(t, path, `
+# species-only fallback
+Python
+React
+`)
+
+	templates, err := loadEncounterTemplatesFromFile(path)
+	if err != nil {
+		t.Fatalf("load encounter templates: %v", err)
+	}
+	if len(templates) != 2 {
+		t.Fatalf("expected 2 templates, got %d", len(templates))
+	}
+	if templates[0].Name != "Python" || templates[1].Name != "React" {
+		t.Fatalf("unexpected names: %+v", templates)
+	}
+	if templates[0].Level != 1 || templates[0].MaxHP != 1 || templates[0].Power != 1 {
+		t.Fatalf("unexpected defaults for name-only fallback: %+v", templates[0])
+	}
+	if len(templates[0].Moves) != 1 || templates[0].Moves[0] == "" {
+		t.Fatalf("expected default fallback move, got %+v", templates[0].Moves)
+	}
+}
+
 func TestDynamicMap_EncountersReturnsCopy(t *testing.T) {
 	t.Parallel()
 

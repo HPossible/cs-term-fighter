@@ -27,6 +27,12 @@ type EncounterTemplate struct {
 	Moves []string
 }
 
+const (
+	defaultEncounterLevel = 1
+	defaultEncounterMaxHP = 1
+	defaultEncounterPower = 1
+)
+
 func loadDefaultEncounterTemplates() []EncounterTemplate {
 	for _, path := range defaultEncounterAssetCandidates {
 		templates, err := loadEncounterTemplatesFromFile(path)
@@ -38,8 +44,10 @@ func loadDefaultEncounterTemplates() []EncounterTemplate {
 }
 
 // loadEncounterTemplatesFromFile parses one encounter per non-empty, non-comment line and
-// returns []EncounterTemplate (list of EncounterTemplate) in file order:
-// EncounterTemplate type: {Name string, Level int, MaxHP int, Power int, Moves []string}.
+// returns []EncounterTemplate (list of EncounterTemplate) in file order.
+// Supported line formats:
+// 1. "name" (species-only fallback line; non-name fields use safe defaults)
+// 2. "name,level,max_hp,power,moves" (legacy full format)
 func loadEncounterTemplatesFromFile(path string) ([]EncounterTemplate, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -65,40 +73,53 @@ func parseEncounterTemplates(raw string) ([]EncounterTemplate, error) {
 		}
 
 		parts := strings.SplitN(line, ",", 5)
-		if len(parts) != 5 {
-			return nil, fmt.Errorf("line %d: expected 5 fields (name,level,max_hp,power,moves)", lineNo)
-		}
+		switch len(parts) {
+		case 1:
+			name := strings.TrimSpace(parts[0])
+			if name == "" {
+				return nil, fmt.Errorf("line %d: name is required", lineNo)
+			}
+			out = append(out, EncounterTemplate{
+				Name:  name,
+				Level: defaultEncounterLevel,
+				MaxHP: defaultEncounterMaxHP,
+				Power: defaultEncounterPower,
+				Moves: []string{"Fallback Hit"},
+			})
+		case 5:
+			name := strings.TrimSpace(parts[0])
+			if name == "" {
+				return nil, fmt.Errorf("line %d: name is required", lineNo)
+			}
 
-		name := strings.TrimSpace(parts[0])
-		if name == "" {
-			return nil, fmt.Errorf("line %d: name is required", lineNo)
-		}
+			level, err := parseEncounterPositiveInt(parts[1], "level", lineNo)
+			if err != nil {
+				return nil, err
+			}
+			maxHP, err := parseEncounterPositiveInt(parts[2], "max_hp", lineNo)
+			if err != nil {
+				return nil, err
+			}
+			power, err := parseEncounterPositiveInt(parts[3], "power", lineNo)
+			if err != nil {
+				return nil, err
+			}
 
-		level, err := parseEncounterPositiveInt(parts[1], "level", lineNo)
-		if err != nil {
-			return nil, err
-		}
-		maxHP, err := parseEncounterPositiveInt(parts[2], "max_hp", lineNo)
-		if err != nil {
-			return nil, err
-		}
-		power, err := parseEncounterPositiveInt(parts[3], "power", lineNo)
-		if err != nil {
-			return nil, err
-		}
+			moves := parseEncounterMoves(parts[4])
+			if len(moves) == 0 {
+				return nil, fmt.Errorf("line %d: at least one move is required", lineNo)
+			}
 
-		moves := parseEncounterMoves(parts[4])
-		if len(moves) == 0 {
-			return nil, fmt.Errorf("line %d: at least one move is required", lineNo)
+			out = append(out, EncounterTemplate{
+				Name:  name,
+				Level: level,
+				MaxHP: maxHP,
+				Power: power,
+				Moves: moves,
+			})
+		default:
+			return nil, fmt.Errorf("line %d: expected either 1 field (name) or 5 fields (name,level,max_hp,power,moves)", lineNo)
 		}
-
-		out = append(out, EncounterTemplate{
-			Name:  name,
-			Level: level,
-			MaxHP: maxHP,
-			Power: power,
-			Moves: moves,
-		})
 	}
 
 	if err := scanner.Err(); err != nil {
