@@ -1096,12 +1096,28 @@ func main() {
 		tickInterval = 50 * time.Millisecond
 	}
 
+	fallbackWildSpecies := speciesFromEncounterTemplates(world.EncounterTemplates())
+	envWildSpecies := parseCSV(getEnv("WILD_SPECIES", ""))
+	catalogCtx, cancelCatalogFetch := context.WithTimeout(ctx, wildCatalogFetchTimeout)
+	defer cancelCatalogFetch()
+	resolvedWildSpecies, wildSpeciesSource, wildSpeciesErr := resolveWildSpeciesForStartup(
+		catalogCtx,
+		envWildSpecies,
+		newHTTPWildCatalogClient(cfg.battleAPIBaseURL),
+		fallbackWildSpecies,
+	)
+	if wildSpeciesErr != nil {
+		log.Printf("wild species bootstrap warning: %v", wildSpeciesErr)
+	}
+	log.Printf("wild species source: %s (count=%d)", wildSpeciesSource, len(resolvedWildSpecies))
+
 	hubCfg := worldHubConfig{
 		maxWildPokemon: cfg.wildPokemonMaxActive,
 		wildRespawnMin: time.Duration(cfg.wildRespawnMinSeconds) * time.Second,
 		wildRespawnMax: time.Duration(cfg.wildRespawnMaxSeconds) * time.Second,
 		wildLifetimeMin: time.Duration(cfg.wildLifetimeMinSeconds) * time.Second,
 		wildLifetimeMax: time.Duration(cfg.wildLifetimeMaxSeconds) * time.Second,
+		wildSpecies:    resolvedWildSpecies,
 		battleCreator:  newHTTPBattleCreator(cfg.battleAPIBaseURL),
 	}
 

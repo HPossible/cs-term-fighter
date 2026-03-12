@@ -25,6 +25,7 @@ type BattleHandlers struct {
 	}
 	InventoryStore interface {
 		ListOwnedTerms(ctx context.Context, userID string) ([]battle.BattleTermState, error)
+		ListWildCatalogTerms(ctx context.Context) ([]battle.WildCatalogTerm, error)
 	}
 	DevMode bool
 }
@@ -65,12 +66,30 @@ func NewBattleHandlers(service interface {
 	Forfeit(ctx context.Context, battleID string, playerID string) (*battle.BattleState, error)
 }, inventoryStore interface {
 	ListOwnedTerms(ctx context.Context, userID string) ([]battle.BattleTermState, error)
+	ListWildCatalogTerms(ctx context.Context) ([]battle.WildCatalogTerm, error)
 }, devMode bool) *BattleHandlers {
 	return &BattleHandlers{
 		Service:        service,
 		InventoryStore: inventoryStore,
 		DevMode:        devMode,
 	}
+}
+
+func (h *BattleHandlers) HandleListInternalWildTerms(w http.ResponseWriter, r *http.Request) {
+	if h.InventoryStore == nil {
+		writeError(w, http.StatusInternalServerError, "inventory store is not configured")
+		return
+	}
+
+	terms, err := h.InventoryStore.ListWildCatalogTerms(r.Context())
+	if err != nil {
+		writeBattleError(w, err)
+		return
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"terms": terms,
+	})
 }
 func (h *BattleHandlers) HandleListDevBattleUsers(w http.ResponseWriter, r *http.Request) {
 	if !h.DevMode {
