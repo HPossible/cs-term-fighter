@@ -24,34 +24,35 @@ import (
 )
 
 const (
-	defaultWildPokemonMaxActive  = 10
-	minimumWildPokemonActive     = 10
-	defaultWildRespawnMinSeconds = 45
-	defaultWildRespawnMaxSeconds = 120
+	defaultWildPokemonMaxActive   = 10
+	minimumWildPokemonActive      = 10
+	defaultWildRespawnMinSeconds  = 45
+	defaultWildRespawnMaxSeconds  = 120
 	defaultWildLifetimeMinSeconds = 60
 	defaultWildLifetimeMaxSeconds = 120
-	defaultWorldPort             = 8080
-	defaultWorldWidth            = 100
-	defaultWorldHeight           = 100
-	defaultWorldTickMS           = 120
-	defaultRedisAddr             = "localhost:6379"
-	defaultWorldID               = "world-1"
-	defaultWorldMapFile          = "assets/map.txt"
+	defaultWorldPort              = 8080
+	defaultWorldWidth             = 100
+	defaultWorldHeight            = 100
+	defaultWorldTickMS            = 120
+	defaultRedisAddr              = "localhost:6379"
+	defaultWorldID                = "world-1"
+	defaultWorldMapFile           = "assets/map.txt"
 )
 
 // Configuration Reading
 type config struct {
-	port                  int
-	redisAddr             string
-	worldID               string
-	width                 int
-	height                int
-	tickMS                int
-	mapFile               string
-	battleAPIBaseURL      string
-	wildPokemonMaxActive  int
-	wildRespawnMinSeconds int
-	wildRespawnMaxSeconds int
+	port                   int
+	redisURL               string
+	redisAddr              string
+	worldID                string
+	width                  int
+	height                 int
+	tickMS                 int
+	mapFile                string
+	battleAPIBaseURL       string
+	wildPokemonMaxActive   int
+	wildRespawnMinSeconds  int
+	wildRespawnMaxSeconds  int
 	wildLifetimeMinSeconds int
 	wildLifetimeMaxSeconds int
 }
@@ -112,17 +113,18 @@ func speciesFromEncounterTemplates(templates []gamemap.EncounterTemplate) []stri
 
 func loadConfig() config {
 	return config{
-		port:                  mustAtoi(getEnv("PORT", strconv.Itoa(defaultWorldPort)), defaultWorldPort),
-		redisAddr:             getEnv("REDIS_ADDR", defaultRedisAddr),
-		worldID:               getEnv("WORLD_ID", defaultWorldID),
-		width:                 mustAtoi(getEnv("WORLD_WIDTH", strconv.Itoa(defaultWorldWidth)), defaultWorldWidth),
-		height:                mustAtoi(getEnv("WORLD_HEIGHT", strconv.Itoa(defaultWorldHeight)), defaultWorldHeight),
-		tickMS:                mustAtoi(getEnv("WORLD_TICK_MS", strconv.Itoa(defaultWorldTickMS)), defaultWorldTickMS),
-		mapFile:               strings.TrimSpace(getEnv("WORLD_MAP_FILE", defaultWorldMapFile)),
-		battleAPIBaseURL:      strings.TrimSpace(getEnv("BATTLE_API_BASE_URL", defaultBattleAPIBaseURL)),
-		wildPokemonMaxActive:  mustAtoi(getEnv("WILD_POKEMON_MAX_ACTIVE", strconv.Itoa(defaultWildPokemonMaxActive)), defaultWildPokemonMaxActive),
-		wildRespawnMinSeconds: mustAtoi(getEnv("WILD_POKEMON_RESPAWN_MIN_SEC", strconv.Itoa(defaultWildRespawnMinSeconds)), defaultWildRespawnMinSeconds),
-		wildRespawnMaxSeconds: mustAtoi(getEnv("WILD_POKEMON_RESPAWN_MAX_SEC", strconv.Itoa(defaultWildRespawnMaxSeconds)), defaultWildRespawnMaxSeconds),
+		port:                   mustAtoi(getEnv("PORT", strconv.Itoa(defaultWorldPort)), defaultWorldPort),
+		redisURL:               strings.TrimSpace(getEnv("REDIS_URL", "")),
+		redisAddr:              getEnv("REDIS_ADDR", defaultRedisAddr),
+		worldID:                getEnv("WORLD_ID", defaultWorldID),
+		width:                  mustAtoi(getEnv("WORLD_WIDTH", strconv.Itoa(defaultWorldWidth)), defaultWorldWidth),
+		height:                 mustAtoi(getEnv("WORLD_HEIGHT", strconv.Itoa(defaultWorldHeight)), defaultWorldHeight),
+		tickMS:                 mustAtoi(getEnv("WORLD_TICK_MS", strconv.Itoa(defaultWorldTickMS)), defaultWorldTickMS),
+		mapFile:                strings.TrimSpace(getEnv("WORLD_MAP_FILE", defaultWorldMapFile)),
+		battleAPIBaseURL:       strings.TrimSpace(getEnv("BATTLE_API_BASE_URL", defaultBattleAPIBaseURL)),
+		wildPokemonMaxActive:   mustAtoi(getEnv("WILD_POKEMON_MAX_ACTIVE", strconv.Itoa(defaultWildPokemonMaxActive)), defaultWildPokemonMaxActive),
+		wildRespawnMinSeconds:  mustAtoi(getEnv("WILD_POKEMON_RESPAWN_MIN_SEC", strconv.Itoa(defaultWildRespawnMinSeconds)), defaultWildRespawnMinSeconds),
+		wildRespawnMaxSeconds:  mustAtoi(getEnv("WILD_POKEMON_RESPAWN_MAX_SEC", strconv.Itoa(defaultWildRespawnMaxSeconds)), defaultWildRespawnMaxSeconds),
 		wildLifetimeMinSeconds: mustAtoi(getEnv("WILD_POKEMON_LIFETIME_MIN_SEC", strconv.Itoa(defaultWildLifetimeMinSeconds)), defaultWildLifetimeMinSeconds),
 		wildLifetimeMaxSeconds: mustAtoi(getEnv("WILD_POKEMON_LIFETIME_MAX_SEC", strconv.Itoa(defaultWildLifetimeMaxSeconds)), defaultWildLifetimeMaxSeconds),
 	}
@@ -241,15 +243,15 @@ type wildBattleStartedCommand struct {
 }
 
 type worldHubConfig struct {
-	maxWildPokemon int
-	wildRespawnMin time.Duration
-	wildRespawnMax time.Duration
+	maxWildPokemon  int
+	wildRespawnMin  time.Duration
+	wildRespawnMax  time.Duration
 	wildLifetimeMin time.Duration
 	wildLifetimeMax time.Duration
-	wildSpecies    []string
-	rng            *rand.Rand
-	now            func() time.Time
-	battleCreator  battleCreator
+	wildSpecies     []string
+	rng             *rand.Rand
+	now             func() time.Time
+	battleCreator   battleCreator
 }
 
 func (c worldHubConfig) normalize() worldHubConfig {
@@ -311,20 +313,20 @@ type worldHub struct {
 	clients        map[*wsClient]struct{}
 	playerToClient map[string]*wsClient
 
-	maxWildPokemon int
-	wildRespawnMin time.Duration
-	wildRespawnMax time.Duration
-	wildLifetimeMin time.Duration
-	wildLifetimeMax time.Duration
-	wildSpecies    []string
-	now            func() time.Time
-	rng            *rand.Rand
-	wildPokemons   map[string]wsWildPokemon
+	maxWildPokemon     int
+	wildRespawnMin     time.Duration
+	wildRespawnMax     time.Duration
+	wildLifetimeMin    time.Duration
+	wildLifetimeMax    time.Duration
+	wildSpecies        []string
+	now                func() time.Time
+	rng                *rand.Rand
+	wildPokemons       map[string]wsWildPokemon
 	wildPokemonExpires map[string]time.Time
-	wildRespawnDue []time.Time
-	invites        map[string]battleInvite
-	pendingInvite  map[string]string
-	battleCreator  battleCreator
+	wildRespawnDue     []time.Time
+	invites            map[string]battleInvite
+	pendingInvite      map[string]string
+	battleCreator      battleCreator
 }
 
 func newWorldHub(worldID string, world *gamemap.AuthoritativeWorld, mapState *wsMapState, tickInterval time.Duration) *worldHub {
@@ -1055,7 +1057,19 @@ func main() {
 	cfg := loadConfig()
 	ctx := context.Background()
 
-	rdb := redis.NewClient(&redis.Options{Addr: cfg.redisAddr})
+	var rdb *redis.Client
+	if cfg.redisURL != "" {
+		redisOptions, err := redis.ParseURL(cfg.redisURL)
+		if err != nil {
+			log.Printf("invalid REDIS_URL, falling back to REDIS_ADDR: %v", err)
+		} else {
+			rdb = redis.NewClient(redisOptions)
+		}
+	}
+	if rdb == nil {
+		rdb = redis.NewClient(&redis.Options{Addr: cfg.redisAddr})
+	}
+
 	if err := rdb.Ping(ctx).Err(); err != nil {
 		log.Printf("redis unavailable at startup: %v", err)
 	}
@@ -1112,13 +1126,13 @@ func main() {
 	log.Printf("wild species source: %s (count=%d)", wildSpeciesSource, len(resolvedWildSpecies))
 
 	hubCfg := worldHubConfig{
-		maxWildPokemon: cfg.wildPokemonMaxActive,
-		wildRespawnMin: time.Duration(cfg.wildRespawnMinSeconds) * time.Second,
-		wildRespawnMax: time.Duration(cfg.wildRespawnMaxSeconds) * time.Second,
+		maxWildPokemon:  cfg.wildPokemonMaxActive,
+		wildRespawnMin:  time.Duration(cfg.wildRespawnMinSeconds) * time.Second,
+		wildRespawnMax:  time.Duration(cfg.wildRespawnMaxSeconds) * time.Second,
 		wildLifetimeMin: time.Duration(cfg.wildLifetimeMinSeconds) * time.Second,
 		wildLifetimeMax: time.Duration(cfg.wildLifetimeMaxSeconds) * time.Second,
-		wildSpecies:    resolvedWildSpecies,
-		battleCreator:  newHTTPBattleCreator(cfg.battleAPIBaseURL),
+		wildSpecies:     resolvedWildSpecies,
+		battleCreator:   newHTTPBattleCreator(cfg.battleAPIBaseURL),
 	}
 
 	if hubCfg.maxWildPokemon > 0 {
