@@ -319,7 +319,7 @@ type worldHub struct {
 	wildSpecies    []string
 	now            func() time.Time
 	rng            *rand.Rand
-	wildPokemons   map[string]wsWildPokemon
+	wildPokemons   map[string]wsWildPokemon		// Worldhub actively manages all wild pokemons
 	wildPokemonExpires map[string]time.Time
 	wildRespawnDue []time.Time
 	invites        map[string]battleInvite
