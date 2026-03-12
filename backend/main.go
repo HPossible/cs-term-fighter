@@ -61,20 +61,40 @@ func main() {
 	userRepo := pgstore.NewUserRepo(db)
 	termRepo := pgstore.NewTermRepo(db)
 	battleHistoryRepo := pgstore.NewBattleRepo(db, userRepo)
+	if err := userRepo.BackfillOwnedTermsLevelOne(ctx); err != nil {
+		log.Fatalf("owned term backfill failed: %v", err)
+	}
+	if err := userRepo.BackfillRenameGolangTermToClaude(ctx); err != nil {
+		log.Fatalf("term rename backfill failed: %v", err)
+	}
+	if err := userRepo.BackfillRenameRedisAndRecursionTerms(ctx); err != nil {
+		log.Fatalf("redis/recursion rename backfill failed: %v", err)
+	}
+	if err := userRepo.SyncRosterCatalogDefinitions(ctx); err != nil {
+		log.Fatalf("term definition sync failed: %v", err)
+	}
+	if err := userRepo.BackfillOwnedTermsCatalogStats(ctx); err != nil {
+		log.Fatalf("owned term catalog stat backfill failed: %v", err)
+	}
+	if err := userRepo.BackfillOwnedTermsXPToCumulativeModel(ctx); err != nil {
+		log.Fatalf("owned term xp backfill failed: %v", err)
+	}
 
 	hub := realtime.NewBattleHub()
 	battleService := battle.NewService(battle.ServiceConfig{
-		BattleStore:   battleRedisRepo,
-		PresenceStore: presenceRepo,
-		RosterStore:   termRepo,
-		CompleteStore: battleHistoryRepo,
-		Broadcaster:   hub,
-		RosterSize:    3,
-		EloKFactor:    cfg.EloKFactor,
+		BattleStore:      battleRedisRepo,
+		PresenceStore:    presenceRepo,
+		RosterStore:      termRepo,
+		WildOutcomeStore: userRepo,
+		TermRestoreStore: userRepo,
+		CompleteStore:    battleHistoryRepo,
+		Broadcaster:      hub,
+		RosterSize:       1,
+		EloKFactor:       cfg.EloKFactor,
 	})
 
-	battleHandlers := handlers.NewBattleHandlers(battleService, cfg.BattleDevMode)
-	authHandlers := handlers.NewAuthHandlers(sessionRepo)
+	battleHandlers := handlers.NewBattleHandlers(battleService, termRepo, cfg.BattleDevMode)
+	authHandlers := handlers.NewAuthHandlers(sessionRepo, presenceRepo)
 	wsHandler := realtime.NewBattleWSHandler(battleService, hub)
 	googleAuthHandlers := auth.NewHandlers(userRepo, sessionRepo, time.Duration(cfg.SessionTTLHours)*time.Hour)
 

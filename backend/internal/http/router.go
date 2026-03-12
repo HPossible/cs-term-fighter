@@ -56,6 +56,7 @@ func NewRouter(
 	mux.HandleFunc("POST /api/dev/battles", battleHandlers.HandleCreateDevBattle)
 	mux.HandleFunc("POST /api/dev/wild-battles", battleHandlers.HandleCreateDevWildBattle)
 	mux.HandleFunc("GET /api/dev/battle-users", battleHandlers.HandleListDevBattleUsers)
+	mux.HandleFunc("GET /api/internal/wild-terms", battleHandlers.HandleListInternalWildTerms)
 	mux.HandleFunc("GET /api/auth/me", authHandlers.HandleMe)
 	mux.HandleFunc("POST /api/auth/logout", authHandlers.HandleLogout)
 	mux.HandleFunc("GET /api/battles/{battleId}", battleHandlers.HandleGetBattle)
@@ -63,6 +64,7 @@ func NewRouter(
 	mux.HandleFunc("POST /api/battles/{battleId}/select-active-term", battleHandlers.HandleSelectActiveTerm)
 	mux.HandleFunc("POST /api/battles/{battleId}/forfeit", battleHandlers.HandleForfeit)
 	mux.HandleFunc("GET /ws/battles/{battleId}", wsHandler.Handle)
+	mux.HandleFunc("GET /api/inventory", battleHandlers.HandleGetInventory)
 
 	return withCORS(middleware.AttachSessionUser(sessionStore, mux), frontendOrigin)
 }

@@ -3,20 +3,15 @@ import { useLocation, useNavigate } from 'react-router-dom'
 import { InventoryPanel } from '../components/world/InventoryDrawer'
 import { PlayerInfoPanel } from '../components/world/PlayerInfoPanel'
 import { WorldCanvas } from '../components/world/WorldCanvas'
-import cppIcon from '../assets/terms/c++.png'
 import backgroundMusic from '../assets/backgroundmusic.mp3'
-import chatgptIcon from '../assets/terms/chatgpt.png'
-import dockerIcon from '../assets/terms/docker.png'
-import gitIcon from '../assets/terms/git.png'
-import javaIcon from '../assets/terms/java.png'
-import pythonIcon from '../assets/terms/python.png'
-import reactIcon from '../assets/terms/react.png'
-import recursionIcon from '../assets/terms/recursion.png'
+import { clampAudioVolume, toggleMuted, volumePercentToUnit } from '../lib/audioUiLogic'
 import { useAudioSettings } from '../lib/audioSettingsHooks'
 import { useAuth } from '../lib/authHooks'
-import { createDevWildBattle, getDevBattleUsers, type DevBattleUser } from '../lib/battleApi'
+import { createDevWildBattle, getDevBattleUsers,  getInventory, type DevBattleUser } from '../lib/battleApi'
 import { readTransitionToken, usePageTransition } from '../lib/pageTransitionHooks'
 import { generateTerrain } from '../lib/worldLogic'
+import { resolveTermImageUrl } from '../lib/termImage'
+import { colorFromID, isBattleEligiblePlayerID, mapCharToTileType, shortNameFromID } from '../lib/worldPageLogic'
 import {
   WorldSocketApi,
   defaultWorldSocketURL,
@@ -56,148 +51,12 @@ type OutgoingBattleInvite = {
   expiresAt?: string
 }
 
-function mapCharToTileType(ch: string, x: number, y: number): TerrainTile['type'] {
-  if (ch === '#') {
-    return (x * 13 + y * 7) % 5 === 0 ? 'rock' : 'tree'
-  }
-  if (ch === '~') return 'water'
-  if (ch === '.') return 'path'
-  if (ch === 'G') return 'tall_grass'
-  if (ch === 'H') return 'bridge'
-  if (ch === 'D') return 'path'
-  if (ch === 'S') return 'path'
-  return 'grass'
-}
-
 const DEFAULT_ELO = 1200
 const DEFAULT_AVATAR = '/avatars/placeholder.png'
+const BATTLE_ROUTE_FALLBACK_MS = 300
 type PresenceState = 'connecting' | 'connected' | 'closed'
-const UUID_LIKE_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
-const MOCK_OWNED_TERMS: OwnedTermInventoryEntry[] = [
-  {
-    id: 'owned-1',
-    userId: 'you',
-    termDefinitionId: 'def-python',
-    termKey: 'python',
-    name: 'Python',
-    rarity: 'COMMON',
-    nickname: 'Pyra',
-    level: 12,
-    xp: 430,
-    currentHp: 38,
-    maxHp: 45,
-    power: 31,
-    moves: ['Indent Strike', 'Snake Coil', 'Lambda Pulse'],
-    iconPath: pythonIcon,
-  },
-  {
-    id: 'owned-2',
-    userId: 'you',
-    termDefinitionId: 'def-git',
-    termKey: 'git',
-    name: 'Git',
-    rarity: 'RARE',
-    level: 18,
-    xp: 980,
-    currentHp: 54,
-    maxHp: 60,
-    power: 47,
-    moves: ['Branch Slash', 'Rebase Wave', 'Cherry-Pick'],
-    iconPath: gitIcon,
-  },
-  {
-    id: 'owned-3',
-    userId: 'you',
-    termDefinitionId: 'def-docker',
-    termKey: 'docker',
-    name: 'Docker',
-    rarity: 'RARE',
-    level: 22,
-    xp: 1470,
-    currentHp: 69,
-    maxHp: 79,
-    power: 52,
-    moves: ['Container Crush', 'Image Pull', 'Compose Guard'],
-    iconPath: dockerIcon,
-  },
-  {
-    id: 'owned-4',
-    userId: 'you',
-    termDefinitionId: 'def-chatgpt',
-    termKey: 'chatgpt',
-    name: 'ChatGPT',
-    rarity: 'LEGENDARY',
-    level: 27,
-    xp: 2400,
-    currentHp: 84,
-    maxHp: 92,
-    power: 67,
-    moves: ['Prompt Burst', 'Context Guard', 'Token Nova'],
-    iconPath: chatgptIcon,
-  },
-  {
-    id: 'owned-5',
-    userId: 'you',
-    termDefinitionId: 'def-cpp',
-    termKey: 'c++',
-    name: 'C++',
-    rarity: 'COMMON',
-    level: 15,
-    xp: 612,
-    currentHp: 42,
-    maxHp: 52,
-    power: 36,
-    moves: ['Pointer Pierce', 'Template Burst', 'Memory Wall'],
-    iconPath: cppIcon,
-  },
-  {
-    id: 'owned-6',
-    userId: 'you',
-    termDefinitionId: 'def-java',
-    termKey: 'java',
-    name: 'Java',
-    rarity: 'COMMON',
-    level: 14,
-    xp: 560,
-    currentHp: 39,
-    maxHp: 50,
-    power: 34,
-    moves: ['JVM Beam', 'Bytecode Break', 'Spring Shield'],
-    iconPath: javaIcon,
-  },
-  {
-    id: 'owned-7',
-    userId: 'you',
-    termDefinitionId: 'def-react',
-    termKey: 'react',
-    name: 'React',
-    rarity: 'RARE',
-    level: 19,
-    xp: 1210,
-    currentHp: 51,
-    maxHp: 63,
-    power: 45,
-    moves: ['Hook Spin', 'State Surge', 'Virtual Shot'],
-    iconPath: reactIcon,
-  },
-  {
-    id: 'owned-8',
-    userId: 'you',
-    termDefinitionId: 'def-recursion',
-    termKey: 'recursion',
-    name: 'Recursion',
-    rarity: 'LEGENDARY',
-    nickname: 'Loopback',
-    level: 29,
-    xp: 2780,
-    currentHp: 90,
-    maxHp: 96,
-    power: 71,
-    moves: ['Base Case', 'Call Stack', 'Infinite Echo'],
-    iconPath: recursionIcon,
-  },
-]
+
 
 export function WorldPage() {
   const location = useLocation()
@@ -230,9 +89,50 @@ export function WorldPage() {
   const [battleError, setBattleError] = useState<string | null>(null)
   const [devBattleUsers, setDevBattleUsers] = useState<DevBattleUser[]>([])
   const [devBattleUsersError, setDevBattleUsersError] = useState<string | null>(null)
+  const [ownedTerms, setOwnedTerms] = useState<OwnedTermInventoryEntry[]>([])
+  const [selectedBattleTermIDs, setSelectedBattleTermIDs] = useState<string[]>([])
+  const [termSelectionError, setTermSelectionError] = useState<string | null>(null)
   const acceptedBattleTransitionRef = useRef<string | null>(null)
   const worldApiRef = useRef<WorldSocketApi | null>(null)
   const selfPlayerIdRef = useRef<string | null>(null)
+  const battleRouteFallbackTimerRef = useRef<number | null>(null)
+
+  const navigateToBattleRoute = useCallback(
+    (battleId: string, transitionToken: string | null = null) => {
+      const safeBattleId = battleId.trim()
+      if (safeBattleId.length === 0) {
+        throw new Error('Battle creation returned an empty battle id.')
+      }
+
+      const targetPath = `/battle/${encodeURIComponent(safeBattleId)}`
+      if (transitionToken) {
+        navigate(targetPath, {
+          state: { transitionToken },
+        })
+      } else {
+        navigate(targetPath)
+      }
+
+      if (battleRouteFallbackTimerRef.current != null) {
+        window.clearTimeout(battleRouteFallbackTimerRef.current)
+      }
+      battleRouteFallbackTimerRef.current = window.setTimeout(() => {
+        battleRouteFallbackTimerRef.current = null
+        if (window.location.pathname === '/world') {
+          window.location.assign(targetPath)
+        }
+      }, BATTLE_ROUTE_FALLBACK_MS)
+    },
+    [navigate],
+  )
+
+  useEffect(() => {
+    return () => {
+      if (battleRouteFallbackTimerRef.current != null) {
+        window.clearTimeout(battleRouteFallbackTimerRef.current)
+      }
+    }
+  }, [])
 
   const transitionToAcceptedBattle = useCallback(
     async (battleId: string) => {
@@ -250,13 +150,7 @@ export function WorldPage() {
           token = null
         }
 
-        if (token) {
-          navigate(`/battle/${battleId}`, {
-            state: { transitionToken: token },
-          })
-        } else {
-          navigate(`/battle/${battleId}`)
-        }
+        navigateToBattleRoute(battleId, token)
       } catch (error) {
         if (token) {
           abortTransition(token)
@@ -268,7 +162,7 @@ export function WorldPage() {
         }
       }
     },
-    [abortTransition, beginCover, navigate],
+    [abortTransition, beginCover, navigateToBattleRoute],
   )
 
   const { muted: musicMuted, volume: musicVolume, setMuted: setMusicMuted, setVolume: setMusicVolume } = useAudioSettings()
@@ -371,7 +265,7 @@ export function WorldPage() {
     const music = musicRef.current
     if (!music) return
     music.muted = musicMuted
-    music.volume = Math.max(0, Math.min(musicVolume, 1))
+    music.volume = clampAudioVolume(musicVolume)
     if (!musicMuted) void music.play().catch(() => {})
   }, [musicMuted, musicVolume])
 
@@ -396,6 +290,37 @@ export function WorldPage() {
       cancelled = true
     }
   }, [])
+
+  useEffect(() => {
+    let cancelled = false
+
+    getInventory()
+      .then((terms) => {
+        if (!cancelled) {
+          setOwnedTerms(
+            terms.map((term) => ({
+              ...term,
+              iconPath: resolveTermImageUrl(term.iconPath, term.termKey, term.name),
+            })),
+          )
+        }
+      })
+      .catch((error) => {
+        console.error('Failed to load inventory', error)
+        if (!cancelled) {
+          setOwnedTerms([])
+        }
+      })
+
+    return () => {
+      cancelled = true
+    }
+  }, [])
+
+  useEffect(() => {
+    const availableIDs = new Set(ownedTerms.map((term) => term.id))
+    setSelectedBattleTermIDs((current) => current.filter((termID) => availableIDs.has(termID)))
+  }, [ownedTerms])
 
   // backend/world socket (main)
   useEffect(() => {
@@ -560,38 +485,45 @@ export function WorldPage() {
     return players.find((p) => p.id === selfPlayerId) ?? null
   }, [players, selfPlayerId])
 
-  const selectedPlayer = selectedPlayerId
-    ? players.find((p) => p.id === selectedPlayerId && !p.isSelf) ?? null
-    : null
-
-  const nearbyPlayer = useMemo(() => {
-    if (!selfPlayer) return null
-    let nearest: { player: WorldPlayer; distance: number } | null = null
+  const nearbyPlayers = useMemo(() => {
+    if (!selfPlayer) return []
+    const inRange: Array<{ player: WorldPlayer; distance: number }> = []
     for (const player of players) {
       if (player.isSelf) continue
       const distance = Math.hypot(selfPlayer.position.x - player.position.x, selfPlayer.position.y - player.position.y)
       if (distance > BATTLE_PROXIMITY_TILES) continue
-      if (!nearest || distance < nearest.distance) nearest = { player, distance }
+      inRange.push({ player, distance })
     }
-    return nearest?.player ?? null
+    inRange.sort((a, b) => a.distance - b.distance)
+    return inRange.map((entry) => entry.player)
   }, [players, selfPlayer])
 
-  const nearbyEncounter = useMemo(() => {
-    if (!selfPlayer) return null
-    let nearest: { encounter: WorldEncounter; distance: number } | null = null
+  const nearbyEncounters = useMemo(() => {
+    if (!selfPlayer) return []
+    const inRange: Array<{ encounter: WorldEncounter; distance: number }> = []
     for (const encounter of encounters) {
       const distance = Math.hypot(
         selfPlayer.position.x - encounter.tile.x,
         selfPlayer.position.y - encounter.tile.y,
       )
       if (distance > BATTLE_PROXIMITY_TILES) continue
-      if (!nearest || distance < nearest.distance) nearest = { encounter, distance }
+      inRange.push({ encounter, distance })
     }
-    return nearest?.encounter ?? null
+    inRange.sort((a, b) => a.distance - b.distance)
+    return inRange.map((entry) => entry.encounter)
   }, [encounters, selfPlayer])
 
-  const handleInviteToBattle = () => {
-    if (!selfPlayer || !nearbyPlayer || outgoingInvite || incomingInvite || isRespondingInvite || isTransitioning) return
+  const handleInviteToBattle = (targetPlayerID: string) => {
+    if (!selfPlayer || outgoingInvite || incomingInvite || isRespondingInvite || isTransitioning) return
+    if (selectedBattleTermIDs.length < 1) {
+      setTermSelectionError('at least one term needed to go into battle')
+      return
+    }
+    const nearbyPlayer = nearbyPlayers.find((player) => player.id === targetPlayerID)
+    if (!nearbyPlayer) {
+      setBattleError('Target player is no longer in battle range.')
+      return
+    }
     if (!isBattleEligiblePlayerID(selfPlayer.id, battleEligibleIDs)) {
       setBattleError('Your player is not battle-eligible.')
       return
@@ -604,27 +536,43 @@ export function WorldPage() {
       setBattleError('World socket is not connected yet.')
       return
     }
+    setTermSelectionError(null)
     setBattleError(null)
-    worldApiRef.current.requestBattleInvite(nearbyPlayer.id)
+    worldApiRef.current.requestBattleInvite(nearbyPlayer.id, selectedBattleTermIDs)
   }
 
-  const handleStartWildBattle = async () => {
-    if (!selfPlayer || !nearbyEncounter || isCreatingWildBattle || isTransitioning) return
+  const handleStartWildBattle = async (encounterID: string) => {
+    if (!selfPlayer || isCreatingWildBattle || isTransitioning) return
+    if (selectedBattleTermIDs.length < 1) {
+      setTermSelectionError('at least one term needed to go into battle')
+      return
+    }
     if (!isBattleEligiblePlayerID(selfPlayer.id, battleEligibleIDs)) {
       setBattleError('Your player is not battle-eligible.')
       return
     }
 
+    const nearbyEncounter = nearbyEncounters.find((encounter) => encounter.id === encounterID)
+    if (!nearbyEncounter) {
+      setBattleError('Wild encounter is no longer in battle range.')
+      return
+    }
+
     setIsCreatingWildBattle(true)
+    setTermSelectionError(null)
     setBattleError(null)
 
     let token: string | null = null
     try {
       token = await beginCover('Preparing battle...')
-      const result = await createDevWildBattle(nearbyEncounter.id, nearbyEncounter.species)
-      navigate(`/battle/${result.battleId}`, {
-        state: { transitionToken: token },
-      })
+      const result = await createDevWildBattle(
+        nearbyEncounter.id,
+        nearbyEncounter.species,
+        nearbyEncounter.level,
+        selectedBattleTermIDs,
+      )
+      worldApiRef.current?.notifyWildBattleStarted(nearbyEncounter.id)
+      navigateToBattleRoute(result.battleId, token)
     } catch (error) {
       if (token) {
         abortTransition(token)
@@ -637,13 +585,33 @@ export function WorldPage() {
 
   const handleIncomingInviteResponse = (accept: boolean) => {
     if (!incomingInvite || !worldApiRef.current || isRespondingInvite) return
+    if (accept && selectedBattleTermIDs.length < 1) {
+      setTermSelectionError('at least one term needed to go into battle')
+      return
+    }
     setIsRespondingInvite(true)
+    setTermSelectionError(null)
     setBattleError(null)
-    worldApiRef.current.respondToBattleInvite(incomingInvite.inviteId, accept)
+    worldApiRef.current.respondToBattleInvite(incomingInvite.inviteId, accept, selectedBattleTermIDs)
     if (!accept) {
       setIncomingInvite(null)
       setIsRespondingInvite(false)
     }
+  }
+
+  const handleToggleBattleTermSelection = (termID: string) => {
+    setSelectedBattleTermIDs((current) => {
+      if (current.includes(termID)) {
+        setTermSelectionError(null)
+        return current.filter((id) => id !== termID)
+      }
+      if (current.length >= 3) {
+        setTermSelectionError("can't select more than 3")
+        return current
+      }
+      setTermSelectionError(null)
+      return [...current, termID]
+    })
   }
 
   return (
@@ -686,20 +654,10 @@ export function WorldPage() {
             </details>
           ) : null}
           {worldError ? <p className="player-panel-muted">World connection error: {worldError}</p> : null}
-          {nearbyPlayer ? (
-            <p>
-              Nearby opponent detected: <strong>{nearbyPlayer.username}</strong>
-            </p>
-          ) : (
-            <p>No opponent in battle range (within {BATTLE_PROXIMITY_TILES} tiles).</p>
-          )}
-          {nearbyEncounter ? (
-            <p>
-              Nearby wild encounter: <strong>{nearbyEncounter.species}</strong>
-            </p>
-          ) : (
-            <p>No wild encounter in battle range (within {BATTLE_PROXIMITY_TILES} tiles).</p>
-          )}
+          <p>
+            Nearby players in range: <strong>{nearbyPlayers.length}</strong> | Nearby wild terms in range:{' '}
+            <strong>{nearbyEncounters.length}</strong>
+          </p>
           {devBattleUsersError ? <p className="player-panel-muted">Battle user lookup error: {devBattleUsersError}</p> : null}
           {outgoingInvite ? (
             <p>
@@ -734,9 +692,8 @@ export function WorldPage() {
             world={world}
             terrain={terrain}
             selfPlayer={selfPlayer}
-            inspectedPlayer={selectedPlayer}
-            proximityTarget={nearbyPlayer}
-            nearbyEncounter={nearbyEncounter}
+            nearbyPlayers={nearbyPlayers}
+            nearbyEncounters={nearbyEncounters}
             isCreatingBattle={Boolean(outgoingInvite) || isRespondingInvite}
             isCreatingWildBattle={isCreatingWildBattle}
             onInviteToBattle={handleInviteToBattle}
@@ -744,14 +701,19 @@ export function WorldPage() {
           />
           ) : (
             <aside className="player-panel">
-              <h2>Your Player</h2>
+              <h2>Battle Panel</h2>
               <p className="player-panel-muted">Waiting for player join confirmation from world server...</p>
               {worldError ? <p className="player-panel-muted">World error: {worldError}</p> : null}
             </aside>
           )}
         </div>
         <div className="world-sidebar-bottom">
-          <InventoryPanel terms={MOCK_OWNED_TERMS} />
+          <InventoryPanel
+            terms={ownedTerms}
+            selectedTermIds={selectedBattleTermIDs}
+            selectionError={termSelectionError}
+            onToggleTermSelection={handleToggleBattleTermSelection}
+          />
         </div>
       </aside>
 
@@ -798,7 +760,7 @@ export function WorldPage() {
           <div className="settings-row">
             <button
               className="speaker-toggle"
-              onClick={() => setMusicMuted((value) => !value)}
+              onClick={() => setMusicMuted((value) => toggleMuted(value))}
               aria-label={musicMuted ? 'Unmute audio' : 'Mute audio'}
             >
               <svg viewBox="0 0 28 28" aria-hidden="true">
@@ -825,7 +787,7 @@ export function WorldPage() {
               min={0}
               max={100}
               value={Math.round(musicVolume * 100)}
-              onChange={(event) => setMusicVolume(Number(event.target.value) / 100)}
+              onChange={(event) => setMusicVolume(volumePercentToUnit(Number(event.target.value)))}
             />
           </label>
         </div>
@@ -858,26 +820,4 @@ function resolveDisplayProfile(id: string, knownProfiles: Map<string, DevBattleU
     avatarUrl: DEFAULT_AVATAR,
     color: colorFromID(id),
   }
-}
-
-function shortNameFromID(id: string): string {
-  if (id.length === 0) return 'guest'
-  if (id.length <= 10) return id
-  return `${id.slice(0, 8)}...`
-}
-
-function isBattleEligiblePlayerID(playerID: string, eligibleIDs: Set<string>): boolean {
-  const trimmed = playerID.trim()
-  if (!UUID_LIKE_PATTERN.test(trimmed)) return false
-  if (eligibleIDs.size === 0) return true
-  return eligibleIDs.has(trimmed)
-}
-
-function colorFromID(id: string): string {
-  let hash = 0
-  for (let i = 0; i < id.length; i += 1) {
-    hash = (hash * 31 + id.charCodeAt(i)) >>> 0
-  }
-  const hue = hash % 360
-  return `hsl(${hue}, 70%, 60%)`
 }

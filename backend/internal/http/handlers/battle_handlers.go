@@ -15,20 +15,26 @@ import (
 
 type BattleHandlers struct {
 	Service interface {
-		CreateBattle(ctx context.Context, playerAID string, playerBID string) (*battle.BattleState, error)
-		CreateWildBattle(ctx context.Context, playerID string, encounter battle.WildEncounter) (*battle.BattleState, error)
+		CreateBattle(ctx context.Context, playerAID string, playerBID string, playerATermIDs []string, playerBTermIDs []string) (*battle.BattleState, error)
+		CreateWildBattle(ctx context.Context, playerID string, encounter battle.WildEncounter, selectedTermIDs []string) (*battle.BattleState, error)
 		ListDevBattleUsers(ctx context.Context, limit int) ([]battle.BattleReadyUser, error)
 		GetBattle(ctx context.Context, battleID string) (*battle.BattleState, error)
 		SubmitMove(ctx context.Context, battleID string, playerID string, moveID string) (*battle.BattleState, error)
 		SelectActiveTerm(ctx context.Context, battleID string, playerID string, termID string) (*battle.BattleState, error)
 		Forfeit(ctx context.Context, battleID string, playerID string) (*battle.BattleState, error)
 	}
+	InventoryStore interface {
+		ListOwnedTerms(ctx context.Context, userID string) ([]battle.BattleTermState, error)
+		ListWildCatalogTerms(ctx context.Context) ([]battle.WildCatalogTerm, error)
+	}
 	DevMode bool
 }
 
 type createBattleRequest struct {
-	PlayerAID string `json:"playerAId"`
-	PlayerBID string `json:"playerBId"`
+	PlayerAID     string   `json:"playerAId"`
+	PlayerBID     string   `json:"playerBId"`
+	PlayerATermIDs []string `json:"playerATermIds"`
+	PlayerBTermIDs []string `json:"playerBTermIds"`
 }
 
 type submitActionRequest struct {
@@ -44,22 +50,47 @@ type forfeitRequest struct {
 }
 
 type createWildBattleRequest struct {
-	EncounterID string `json:"encounterId"`
-	Species     string `json:"species"`
+	EncounterID     string   `json:"encounterId"`
+	Species         string   `json:"species"`
+	Level           int      `json:"level"`
+	SelectedTermIDs []string `json:"selectedTermIds"`
 }
 
 func NewBattleHandlers(service interface {
-	CreateBattle(ctx context.Context, playerAID string, playerBID string) (*battle.BattleState, error)
-	CreateWildBattle(ctx context.Context, playerID string, encounter battle.WildEncounter) (*battle.BattleState, error)
+	CreateBattle(ctx context.Context, playerAID string, playerBID string, playerATermIDs []string, playerBTermIDs []string) (*battle.BattleState, error)
+	CreateWildBattle(ctx context.Context, playerID string, encounter battle.WildEncounter, selectedTermIDs []string) (*battle.BattleState, error)
 	ListDevBattleUsers(ctx context.Context, limit int) ([]battle.BattleReadyUser, error)
 	GetBattle(ctx context.Context, battleID string) (*battle.BattleState, error)
 	SubmitMove(ctx context.Context, battleID string, playerID string, moveID string) (*battle.BattleState, error)
 	SelectActiveTerm(ctx context.Context, battleID string, playerID string, termID string) (*battle.BattleState, error)
 	Forfeit(ctx context.Context, battleID string, playerID string) (*battle.BattleState, error)
+}, inventoryStore interface {
+	ListOwnedTerms(ctx context.Context, userID string) ([]battle.BattleTermState, error)
+	ListWildCatalogTerms(ctx context.Context) ([]battle.WildCatalogTerm, error)
 }, devMode bool) *BattleHandlers {
-	return &BattleHandlers{Service: service, DevMode: devMode}
+	return &BattleHandlers{
+		Service:        service,
+		InventoryStore: inventoryStore,
+		DevMode:        devMode,
+	}
 }
 
+func (h *BattleHandlers) HandleListInternalWildTerms(w http.ResponseWriter, r *http.Request) {
+	if h.InventoryStore == nil {
+		writeError(w, http.StatusInternalServerError, "inventory store is not configured")
+		return
+	}
+
+	terms, err := h.InventoryStore.ListWildCatalogTerms(r.Context())
+	if err != nil {
+		writeBattleError(w, err)
+		return
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"terms": terms,
+	})
+}
 func (h *BattleHandlers) HandleListDevBattleUsers(w http.ResponseWriter, r *http.Request) {
 	if !h.DevMode {
 		writeError(w, http.StatusForbidden, "dev battle user listing is disabled")
@@ -101,7 +132,7 @@ func (h *BattleHandlers) HandleCreateDevBattle(w http.ResponseWriter, r *http.Re
 		return
 	}
 
-	state, err := h.Service.CreateBattle(r.Context(), req.PlayerAID, req.PlayerBID)
+	state, err := h.Service.CreateBattle(r.Context(), req.PlayerAID, req.PlayerBID, req.PlayerATermIDs, req.PlayerBTermIDs)
 	if err != nil {
 		writeBattleError(w, err)
 		return
@@ -221,7 +252,8 @@ func (h *BattleHandlers) HandleCreateDevWildBattle(w http.ResponseWriter, r *htt
 	state, err := h.Service.CreateWildBattle(r.Context(), user.UserID, battle.WildEncounter{
 		ID:      strings.TrimSpace(req.EncounterID),
 		Species: strings.TrimSpace(req.Species),
-	})
+		Level:   req.Level,
+	}, req.SelectedTermIDs)
 	if err != nil {
 		writeBattleError(w, err)
 		return
@@ -231,6 +263,29 @@ func (h *BattleHandlers) HandleCreateDevWildBattle(w http.ResponseWriter, r *htt
 		"battleId":  state.BattleID,
 		"status":    string(state.Status),
 		"entryType": "WILD",
+	})
+}
+
+func (h *BattleHandlers) HandleGetInventory(w http.ResponseWriter, r *http.Request) {
+	user, err := middleware.RequireAuthenticatedUser(r)
+	if err != nil {
+		writeError(w, http.StatusUnauthorized, "authentication required")
+		return
+	}
+
+	if h.InventoryStore == nil {
+		writeError(w, http.StatusInternalServerError, "inventory store is not configured")
+		return
+	}
+
+	terms, err := h.InventoryStore.ListOwnedTerms(r.Context(), user.UserID)
+	if err != nil {
+		writeBattleError(w, err)
+		return
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"terms": terms,
 	})
 }
 

@@ -1,22 +1,25 @@
 import { useMemo, useState } from 'react'
+import { rarityClass, xpProgress } from '../../lib/inventoryLogic'
+import { termDescription } from '../../lib/termDescription'
 import type { OwnedTermInventoryEntry } from '../../types/inventory'
 
 type InventoryPanelProps = {
   terms: OwnedTermInventoryEntry[]
+  selectedTermIds: string[]
+  selectionError: string | null
+  onToggleTermSelection: (termId: string) => void
 }
 
-function rarityClass(rarity: OwnedTermInventoryEntry['rarity']): string {
-  if (rarity === 'LEGENDARY') return 'term-rarity-legendary'
-  if (rarity === 'RARE') return 'term-rarity-rare'
-  return 'term-rarity-common'
-}
-
-export function InventoryPanel({ terms }: InventoryPanelProps) {
+export function InventoryPanel({ terms, selectedTermIds, selectionError, onToggleTermSelection }: InventoryPanelProps) {
   const [hoveredTermId, setHoveredTermId] = useState<string | null>(null)
 
   const hoveredTerm = useMemo(
     () => terms.find((term) => term.id === hoveredTermId) ?? null,
     [hoveredTermId, terms],
+  )
+  const hoveredTermXP = useMemo(
+    () => (hoveredTerm ? xpProgress(hoveredTerm.level, hoveredTerm.xp) : { percent: 0, xpLabel: '', toNextLabel: '' }),
+    [hoveredTerm],
   )
 
   return (
@@ -30,7 +33,16 @@ export function InventoryPanel({ terms }: InventoryPanelProps) {
         {terms.map((term) => (
           <div
             key={term.id}
-            className={`term-icon-cell ${rarityClass(term.rarity)}`}
+            className={`term-icon-cell ${rarityClass(term.rarity)} ${selectedTermIds.includes(term.id) ? 'term-icon-cell-selected' : ''}`}
+            role="button"
+            tabIndex={0}
+            onClick={() => onToggleTermSelection(term.id)}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter' || event.key === ' ') {
+                event.preventDefault()
+                onToggleTermSelection(term.id)
+              }
+            }}
             onMouseEnter={() => setHoveredTermId(term.id)}
             onMouseLeave={() => setHoveredTermId((current) => (current === term.id ? null : current))}
           >
@@ -39,29 +51,35 @@ export function InventoryPanel({ terms }: InventoryPanelProps) {
           </div>
         ))}
       </div>
+      {selectedTermIds.length > 0 ? (
+        <p className="inventory-selection-line">
+          Selected terms:{' '}
+          {selectedTermIds
+            .map((termID) => terms.find((term) => term.id === termID)?.nickname ?? terms.find((term) => term.id === termID)?.name ?? termID)
+            .join(', ')}
+        </p>
+      ) : null}
+      {selectionError ? <p className="inventory-selection-error">{selectionError}</p> : null}
 
       {hoveredTerm ? (
         <div className="term-hover-card">
           <div className="term-hover-title-row">
-            <h3>{hoveredTerm.nickname ?? hoveredTerm.name}</h3>
+            <h3>{hoveredTerm.name}</h3>
             <span className={`term-rarity-chip ${rarityClass(hoveredTerm.rarity)}`}>{hoveredTerm.rarity}</span>
           </div>
-          <p className="term-hover-meta">Key: {hoveredTerm.termKey}</p>
-          <p className="term-hover-meta">Definition ID: {hoveredTerm.termDefinitionId}</p>
+          <p className="term-hover-meta">{termDescription(hoveredTerm.termKey || hoveredTerm.name)}</p>
           <div className="term-stat-row">
             <span>Level {hoveredTerm.level}</span>
-            <span>XP {hoveredTerm.xp}</span>
-            <span>Power {hoveredTerm.power}</span>
+            <span>{hoveredTermXP.xpLabel}</span>
+            <span>HP {hoveredTerm.currentHp}/{hoveredTerm.maxHp}</span>
           </div>
           <div className="term-hp-bar">
             <div
               className="term-hp-fill"
-              style={{ width: `${Math.max(0, Math.min((hoveredTerm.currentHp / hoveredTerm.maxHp) * 100, 100))}%` }}
+              style={{ width: `${hoveredTermXP.percent}%` }}
             />
           </div>
-          <p className="term-hover-meta">
-            HP: {hoveredTerm.currentHp}/{hoveredTerm.maxHp}
-          </p>
+          <p className="term-hover-meta">{hoveredTermXP.toNextLabel}</p>
           <p className="term-hover-meta">Moves: {hoveredTerm.moves.join(', ')}</p>
         </div>
       ) : (

@@ -8,8 +8,8 @@
     "build": "tsc -b && vite build",
     "lint": "eslint .",
     "preview": "vite preview",
-    "test:battle": "node -e \"const fs=require('fs'); fs.rmSync('.test-dist',{recursive:true,force:true});\" && tsc -p tsconfig.test.json && node --test .test-dist/lib/battleReducer.test.js .test-dist/lib/battleApi.test.js .test-dist/lib/pageTransitionMachine.test.js .test-dist/lib/animatedBattleHp.test.js .test-dist/lib/worldSocketApi.test.js .test-dist/lib/battleNotification.test.js",
-    "test": "node -e \"const fs=require('fs'); fs.rmSync('.test-dist',{recursive:true,force:true});\" && tsc -p tsconfig.test.json && node --test .test-dist/lib/worldLogic.test.js .test-dist/lib/battleReducer.test.js .test-dist/lib/battleApi.test.js .test-dist/lib/pageTransitionMachine.test.js .test-dist/lib/animatedBattleHp.test.js .test-dist/lib/worldSocketApi.test.js .test-dist/lib/battleNotification.test.js"
+    "test:battle": "node -e \"const fs=require('fs'); fs.rmSync('.test-dist',{recursive:true,force:true});\" && tsc -p tsconfig.test.json && node --test .test-dist/lib/battleReducer.test.js .test-dist/lib/battleApi.test.js .test-dist/lib/pageTransitionMachine.test.js .test-dist/lib/animatedBattleHp.test.js .test-dist/lib/worldSocketApi.test.js .test-dist/lib/battleNotification.test.js .test-dist/lib/battleStatusCues.test.js .test-dist/lib/battleMoveInfo.test.js .test-dist/lib/worldPageLogic.test.js .test-dist/lib/audioUiLogic.test.js .test-dist/lib/inventoryLogic.test.js",
+    "test": "node -e \"const fs=require('fs'); fs.rmSync('.test-dist',{recursive:true,force:true});\" && tsc -p tsconfig.test.json && node --test .test-dist/lib/worldLogic.test.js .test-dist/lib/battleReducer.test.js .test-dist/lib/battleApi.test.js .test-dist/lib/pageTransitionMachine.test.js .test-dist/lib/animatedBattleHp.test.js .test-dist/lib/worldSocketApi.test.js .test-dist/lib/battleNotification.test.js .test-dist/lib/battleStatusCues.test.js .test-dist/lib/battleMoveInfo.test.js .test-dist/lib/worldPageLogic.test.js .test-dist/lib/audioUiLogic.test.js .test-dist/lib/inventoryLogic.test.js"
   },
   "dependencies": {
     "react": "^19.2.0",

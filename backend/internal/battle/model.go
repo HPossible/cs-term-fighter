@@ -2,6 +2,7 @@ package battle
 
 import (
 	"fmt"
+	"strings"
 	"time"
 )
 
@@ -13,36 +14,70 @@ const (
 )
 
 type BattleMove struct {
-	MoveID    string `json:"moveId"`
-	Name      string `json:"name"`
-	Power     int    `json:"power"`
-	Accuracy  int    `json:"accuracy"`
-	Remaining int    `json:"remaining"`
+	MoveID    string             `json:"moveId"`
+	Name      string             `json:"name"`
+	Slot      int                `json:"slot,omitempty"`
+	Power     int                `json:"power"`
+	Accuracy  int                `json:"accuracy"`
+	Remaining int                `json:"remaining"`
+	Effects   []BattleMoveEffect `json:"effects,omitempty"`
+}
+
+type BattleMoveEffect struct {
+	Type             string `json:"type"`
+	Amount           int    `json:"amount,omitempty"`
+	Duration         int    `json:"duration,omitempty"`
+	RequiredPrevSlot int    `json:"requiredPrevSlot,omitempty"`
+	BonusDamage      int    `json:"bonusDamage,omitempty"`
+	BonusPerStack    int    `json:"bonusPerStack,omitempty"`
+	MaxStacks        int    `json:"maxStacks,omitempty"`
+	Multiplier       int    `json:"multiplier,omitempty"`
+	MaxMultiplier    int    `json:"maxMultiplier,omitempty"`
+	UniqueStatusKey  string `json:"uniqueStatusKey,omitempty"`
+	Sequence         []int  `json:"sequence,omitempty"`
+}
+
+type BattlePoisonState struct {
+	Sequence  []int  `json:"sequence,omitempty"`
+	Index     int    `json:"index,omitempty"`
+	SourceKey string `json:"sourceKey,omitempty"`
+}
+
+type BattleTermVolatileState struct {
+	LastSuccessfulMoveSlot int                 `json:"lastSuccessfulMoveSlot,omitempty"`
+	LastMoveHit            bool                `json:"lastMoveHit,omitempty"`
+	NextDamageMultiplier   int                 `json:"nextDamageMultiplier,omitempty"`
+	RoutineStacks          int                 `json:"routineStacks,omitempty"`
+	PreviousTurnStartHP    int                 `json:"previousTurnStartHp,omitempty"`
+	CurrentTurnStartHP     int                 `json:"currentTurnStartHp,omitempty"`
+	Poisons                []BattlePoisonState `json:"poisons,omitempty"`
 }
 
 type BattleTermState struct {
-	OwnedTermID string       `json:"ownedTermId"`
-	Name        string       `json:"name"`
-	Nickname    string       `json:"nickname,omitempty"`
-	TermKey     string       `json:"termKey,omitempty"`
-	Rarity      string       `json:"rarity,omitempty"`
-	ImageURL    string       `json:"imageUrl,omitempty"`
-	Level       int          `json:"level"`
-	XP          int          `json:"xp"`
-	HP          int          `json:"hp"`
-	MaxHP       int          `json:"maxHp"`
-	Power       int          `json:"power"`
-	Fainted     bool         `json:"fainted"`
-	Moves       []BattleMove `json:"moves"`
+	OwnedTermID string                  `json:"ownedTermId"`
+	Name        string                  `json:"name"`
+	Nickname    string                  `json:"nickname,omitempty"`
+	TermKey     string                  `json:"termKey,omitempty"`
+	Rarity      string                  `json:"rarity,omitempty"`
+	ImageURL    string                  `json:"imageUrl,omitempty"`
+	Level       int                     `json:"level"`
+	XP          int                     `json:"xp"`
+	HP          int                     `json:"hp"`
+	MaxHP       int                     `json:"maxHp"`
+	Power       int                     `json:"power"`
+	Fainted     bool                    `json:"fainted"`
+	Moves       []BattleMove            `json:"moves"`
+	Volatile    BattleTermVolatileState `json:"volatile,omitempty"`
 }
 
 type BattleSideState struct {
-	PlayerID        string            `json:"playerId"`
-	Username        string            `json:"username"`
-	StartingElo     int               `json:"startingElo"`
-	CurrentElo      int               `json:"currentElo"`
-	Terms           []BattleTermState `json:"terms"`
-	ActiveTermIndex int               `json:"activeTermIndex"`
+	PlayerID            string            `json:"playerId"`
+	Username            string            `json:"username"`
+	StartingElo         int               `json:"startingElo"`
+	CurrentElo          int               `json:"currentElo"`
+	Terms               []BattleTermState `json:"terms"`
+	ActiveTermIndex     int               `json:"activeTermIndex"`
+	ParticipatedTermIDs []string          `json:"participatedTermIds,omitempty"`
 }
 
 type BattleEvent struct {
@@ -66,6 +101,12 @@ type BattleState struct {
 	CreatedAt        string          `json:"createdAt"`
 	UpdatedAt        string          `json:"updatedAt"`
 	Version          int64           `json:"version"`
+}
+
+type WildCatalogTerm struct {
+	TermKey string `json:"termKey"`
+	Name    string `json:"name"`
+	Rarity  string `json:"rarity,omitempty"`
 }
 
 func (b *BattleState) SideForPlayer(playerID string) (*BattleSideState, *BattleSideState, error) {
@@ -111,4 +152,36 @@ func (side *BattleSideState) FirstAvailableTermIndex() int {
 		}
 	}
 	return -1
+}
+
+func (side *BattleSideState) MarkParticipatedTerm(termID string) {
+	termID = strings.TrimSpace(termID)
+	if termID == "" {
+		return
+	}
+	for _, id := range side.ParticipatedTermIDs {
+		if id == termID {
+			return
+		}
+	}
+	side.ParticipatedTermIDs = append(side.ParticipatedTermIDs, termID)
+}
+
+func (side *BattleSideState) ParticipatingTerms() []string {
+	if len(side.ParticipatedTermIDs) == 0 {
+		active := side.ActiveTerm()
+		if active == nil || strings.TrimSpace(active.OwnedTermID) == "" {
+			return nil
+		}
+		return []string{active.OwnedTermID}
+	}
+	out := make([]string, 0, len(side.ParticipatedTermIDs))
+	for _, id := range side.ParticipatedTermIDs {
+		id = strings.TrimSpace(id)
+		if id == "" {
+			continue
+		}
+		out = append(out, id)
+	}
+	return out
 }

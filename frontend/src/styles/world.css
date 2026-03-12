@@ -224,6 +224,18 @@
   cursor: not-allowed;
 }
 
+.player-battle-button-wide {
+  width: 100%;
+  padding: 7px 9px;
+  font-size: 0.66rem;
+  margin-bottom: 6px;
+}
+
+.player-nearby-description {
+  color: #5b4d36;
+  font-size: 0.68rem;
+}
+
 .player-chip strong {
   font-size: 0.9rem;
 }
@@ -259,6 +271,30 @@
   justify-content: center;
   gap: 8px;
   box-shadow: inset 0 -3px 0 rgba(62, 51, 32, 0.28);
+  cursor: pointer;
+  transition: transform 120ms ease, box-shadow 120ms ease;
+  position: relative;
+}
+
+.term-icon-cell:hover {
+  transform: translateY(-1px);
+}
+
+.term-icon-cell:focus-visible {
+  outline: 2px solid #2e5f94;
+  outline-offset: 1px;
+}
+
+.term-icon-cell-selected {
+  box-shadow: inset 0 0 0 3px rgba(38, 126, 65, 0.9), 0 0 0 2px rgba(38, 126, 65, 0.45);
+}
+
+.term-icon-cell-selected::after {
+  content: '';
+  position: absolute;
+  inset: -6px;
+  border: 3px solid #2f8a49;
+  pointer-events: none;
 }
 
 .term-icon-image {
@@ -299,6 +335,20 @@
   padding: 10px;
 }
 
+.inventory-selection-line {
+  margin: 10px 0 0;
+  color: #3d3324;
+  font-size: 0.65rem;
+  line-height: 1.45;
+}
+
+.inventory-selection-error {
+  margin: 6px 0 0;
+  color: #9b2f1b;
+  font-size: 0.62rem;
+  line-height: 1.4;
+}
+
 .term-hover-title-row {
   display: flex;
   align-items: center;
@@ -332,6 +382,7 @@
 .term-stat-row {
   margin-top: 8px;
   display: flex;
+  flex-wrap: wrap;
   gap: 10px;
   color: #342b1d;
   font-size: 0.62rem;

@@ -1,9 +1,12 @@
-# name,level,max_hp,power,moves (moves use | separator)
-Python,12,45,31,Indent Strike|Snake Coil|Lambda Pulse
-Git,18,60,47,Branch Slash|Rebase Wave|Cherry-Pick
-Docker,22,79,52,Container Crush|Image Pull|Compose Guard
-ChatGPT,27,92,67,Prompt Burst|Context Guard|Token Nova
-C++,15,52,36,Pointer Pierce|Template Burst|Memory Wall
-Java,14,50,34,JVM Beam|Bytecode Break|Spring Shield
-React,19,63,45,Hook Spin|State Surge|Virtual Shot
-Recursion,29,96,71,Base Case|Call Stack|Infinite Echo
+# Fallback wild species list used only if backend DB catalog bootstrap fails.
+# One species name per line.
+Python
+Git
+Docker
+ChatGPT
+C++
+Java
+React
+Claude
+Recursion
+Gemini

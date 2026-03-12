@@ -10,6 +10,15 @@ import (
 	gamemap "cs-term-fighter/backend/map"
 )
 
+// Test organization for TAs:
+// 1. Wild encounter seeding and spawn safety.
+// 2. Movement blocking against live encounter tiles.
+// 3. Player registration behavior when encounters occupy candidate spawn tiles.
+
+// Purpose: Verify that enabling wild encounters seeds the hub with live map encounters immediately.
+// Setup: Create a walkable world, inject deterministic RNG, and configure one allowed species.
+// Inputs: Construct a hub with maxWildPokemon enabled.
+// Oracle: The hub seeds the minimum active encounter count, every encounter is unique, every tile is walkable, and every level stays within 1..4.
 func TestWorldHub_SeedsWildPokemonUpToCap(t *testing.T) {
 	wildPokemonSeq.Store(0)
 
@@ -26,14 +35,17 @@ func TestWorldHub_SeedsWildPokemonUpToCap(t *testing.T) {
 	})
 
 	pokemons := hub.snapshotWildPokemons()
-	if len(pokemons) != 5 {
-		t.Fatalf("expected 5 wild pokemon, got %d", len(pokemons))
+	if len(pokemons) != minimumWildPokemonActive {
+		t.Fatalf("expected %d wild pokemon, got %d", minimumWildPokemonActive, len(pokemons))
 	}
 
 	seenTiles := make(map[gamemap.TilePos]struct{}, len(pokemons))
 	for _, pokemon := range pokemons {
 		if pokemon.Species != "Pikachu" {
 			t.Fatalf("unexpected species %q", pokemon.Species)
+		}
+		if pokemon.Level < 1 || pokemon.Level > 4 {
+			t.Fatalf("pokemon level out of range: %d", pokemon.Level)
 		}
 		if !world.Grid().IsWalkable(pokemon.Tile) {
 			t.Fatalf("pokemon spawned on non-walkable tile: %+v", pokemon.Tile)
@@ -45,6 +57,10 @@ func TestWorldHub_SeedsWildPokemonUpToCap(t *testing.T) {
 	}
 }
 
+// Purpose: Verify that player input is suppressed when it would move onto a live wild encounter tile.
+// Setup: Create a 3x1 walkable world with one player at (0,0) and one wild encounter at (1,0).
+// Inputs: Hold right input for one tick.
+// Oracle: The player remains in place, the encounter remains active, and the held input is restored after the tick.
 func TestWorldHub_BlocksMoveIntoWildPokemonTile(t *testing.T) {
 	wildPokemonSeq.Store(0)
 
@@ -102,6 +118,10 @@ func TestWorldHub_BlocksMoveIntoWildPokemonTile(t *testing.T) {
 	}
 }
 
+// Purpose: Verify that deterministic registration rejects an explicit spawn tile already occupied by a wild encounter.
+// Setup: Create a 2x1 world with one live encounter at (1,0) and one buffered fake client.
+// Inputs: Call handleRegister with spawn tile (1,0).
+// Oracle: The client receives an error message and no player is inserted into world state.
 func TestWorldHub_HandleRegisterRejectsWildPokemonSpawnTile(t *testing.T) {
 	world, err := gamemap.NewAuthoritativeWorld("wild-register-fixed", 2, 1, 1, true, gamemap.AuthoritativeWorldConfig{})
 	if err != nil {
@@ -153,6 +173,10 @@ func TestWorldHub_HandleRegisterRejectsWildPokemonSpawnTile(t *testing.T) {
 	}
 }
 
+// Purpose: Verify that random registration excludes tiles currently occupied by wild encounters.
+// Setup: Create a 3x1 world with one live encounter at the center tile and one buffered fake client.
+// Inputs: Call handleRegister without an explicit spawn tile.
+// Oracle: The client is added successfully and the chosen tile is not the encounter tile.
 func TestWorldHub_HandleRegisterRandomSpawnAvoidsWildPokemonTile(t *testing.T) {
 	world, err := gamemap.NewAuthoritativeWorld("wild-register-random", 3, 1, 1, true, gamemap.AuthoritativeWorldConfig{})
 	if err != nil {
