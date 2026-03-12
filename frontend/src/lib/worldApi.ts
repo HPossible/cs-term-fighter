@@ -1,8 +1,13 @@
 import type { WorldEncounter } from '../types/world.js'
 
-const WORLD_API_BASE =
-  ((import.meta as ImportMeta & { env?: Record<string, string | undefined> }).env?.VITE_WORLD_API_BASE_URL as string | undefined)
-  ?? ''
+const configuredWorldAPIBase =
+  (((import.meta as ImportMeta & { env?: Record<string, string | undefined> }).env?.VITE_WORLD_API_BASE_URL as string | undefined)
+    ?? '')
+    .replace(/\/$/, '')
+const isLocalhost =
+  typeof window !== 'undefined' &&
+  (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1')
+const WORLD_API_BASE = configuredWorldAPIBase || (isLocalhost ? 'http://localhost:8080' : '')
 
 type EncounterListResponse = {
   worldId: string
