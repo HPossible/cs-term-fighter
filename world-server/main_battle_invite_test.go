@@ -15,12 +15,17 @@ const (
 	testPlayerCID = "33333333-3333-3333-3333-333333333333"
 )
 
+// Test organization for TAs:
+// 1. Happy-path invite creation, rejection, and acceptance.
+// 2. Expiration behavior under a controlled clock.
+// 3. Validation failures before the backend battle API is called.
+
 type fakeBattleCreator struct {
-	battleID string
-	err      error
-	calls    int
-	lastA    string
-	lastB    string
+	battleID   string
+	err        error
+	calls      int
+	lastA      string
+	lastB      string
 	lastATerms []string
 	lastBTerms []string
 }
@@ -34,6 +39,10 @@ func (f *fakeBattleCreator) CreateBattle(_ context.Context, playerAID string, pl
 	return f.battleID, f.err
 }
 
+// Purpose: Verify the happy path for creating a pending PvP invite.
+// Setup: Create a hub with two nearby players and a fake battle creator.
+// Inputs: Player A sends a battle_invite_request targeting player B.
+// Oracle: The hub stores exactly one pending invite and each side receives the correct invite message.
 func TestWorldHub_BattleInviteRequestSuccess(t *testing.T) {
 	now := time.Date(2026, time.January, 2, 15, 0, 0, 0, time.UTC)
 	creator := &fakeBattleCreator{battleID: "battle-1"}
@@ -61,6 +70,10 @@ func TestWorldHub_BattleInviteRequestSuccess(t *testing.T) {
 	}
 }
 
+// Purpose: Verify that rejecting an invite notifies the inviter and cleans up hub state.
+// Setup: Create one pending invite from player A to player B.
+// Inputs: Player B sends battle_invite_response with accept=false.
+// Oracle: Player A receives battle_invite_rejected and the invite map becomes empty.
 func TestWorldHub_BattleInviteRejectNotifiesInviter(t *testing.T) {
 	now := time.Date(2026, time.January, 2, 15, 5, 0, 0, time.UTC)
 	creator := &fakeBattleCreator{battleID: "battle-2"}
@@ -90,6 +103,10 @@ func TestWorldHub_BattleInviteRejectNotifiesInviter(t *testing.T) {
 	}
 }
 
+// Purpose: Verify that accepting an invite calls the backend creator once and notifies both participants.
+// Setup: Create one pending invite and inject selected term IDs for both sides.
+// Inputs: Player B accepts the invite, then the async battleCreated command is handled.
+// Oracle: The fake battle creator receives the expected player and term IDs, and both clients receive battle_invite_accepted with the same battleId.
 func TestWorldHub_BattleInviteAcceptCreatesBattleAndNotifiesBoth(t *testing.T) {
 	now := time.Date(2026, time.January, 2, 15, 10, 0, 0, time.UTC)
 	creator := &fakeBattleCreator{battleID: "battle-accepted"}
@@ -141,6 +158,10 @@ func TestWorldHub_BattleInviteAcceptCreatesBattleAndNotifiesBoth(t *testing.T) {
 	}
 }
 
+// Purpose: Verify invite expiration behavior under a deterministic clock.
+// Setup: Create a hub whose now() function reads from a mutable test timestamp.
+// Inputs: Create one invite, advance time beyond battleInviteTTL, expire invites, then attempt a late accept.
+// Oracle: Both players receive battle_invite_expired and the late response is rejected with battle_invite_failed.
 func TestWorldHub_BattleInviteExpiryAndLateAccept(t *testing.T) {
 	now := time.Date(2026, time.January, 2, 15, 20, 0, 0, time.UTC)
 	creator := &fakeBattleCreator{battleID: "battle-expire"}
@@ -172,6 +193,10 @@ func TestWorldHub_BattleInviteExpiryAndLateAccept(t *testing.T) {
 	}
 }
 
+// Purpose: Verify early validation failures before invite creation or backend battle creation occurs.
+// Setup: Create a hub with players A and B nearby, then add a distant player C.
+// Inputs: Self invite, disconnected target, out-of-range target, and duplicate pending invite.
+// Oracle: Each invalid request produces battle_invite_failed instead of creating or mutating an active battle.
 func TestWorldHub_BattleInviteValidationFailures(t *testing.T) {
 	now := time.Date(2026, time.January, 2, 15, 30, 0, 0, time.UTC)
 	creator := &fakeBattleCreator{battleID: "battle-v"}
@@ -214,12 +239,14 @@ func TestWorldHub_BattleInviteValidationFailures(t *testing.T) {
 	}
 }
 
+// Helper purpose: Build a hub with a deterministic clock wrapper for invite tests.
 func setupInviteHub(t *testing.T, now time.Time, creator battleCreator) (*worldHub, *wsClient, *wsClient) {
 	t.Helper()
 	current := now
 	return setupInviteHubWithClock(t, &current, creator)
 }
 
+// Helper purpose: Build a live in-memory worldHub with two nearby connected players ready for invite tests.
 func setupInviteHubWithClock(t *testing.T, now *time.Time, creator battleCreator) (*worldHub, *wsClient, *wsClient) {
 	t.Helper()
 
@@ -250,6 +277,7 @@ func setupInviteHubWithClock(t *testing.T, now *time.Time, creator battleCreator
 	return hub, aClient, bClient
 }
 
+// Helper purpose: Read and decode one queued wsServerMessage from a fake client channel.
 func mustReadWSMessage(t *testing.T, client *wsClient) wsServerMessage {
 	t.Helper()
 
