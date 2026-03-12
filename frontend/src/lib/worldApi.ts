@@ -2,7 +2,7 @@ import type { WorldEncounter } from '../types/world.js'
 
 const WORLD_API_BASE =
   ((import.meta as ImportMeta & { env?: Record<string, string | undefined> }).env?.VITE_WORLD_API_BASE_URL as string | undefined)
-  ?? ''
+  ?? 'http://localhost:8080'
 
 type EncounterListResponse = {
   worldId: string

@@ -156,7 +156,7 @@ export function defaultWorldSocketURL(): string {
 
   const protocol = window.location.protocol === 'https:' ? 'wss' : 'ws'
   const configuredHost = import.meta.env.VITE_WORLD_WS_HOST as string | undefined
-  const host = configuredHost && configuredHost.length > 0 ? configuredHost : window.location.host
+  const host = configuredHost && configuredHost.length > 0 ? configuredHost : `${window.location.hostname}:8080`
   return `${protocol}://${host}/ws`
 }
 
