@@ -3,7 +3,6 @@
 | Env Var | Type | Default | Used For |
 |---|---:|---|---|
 | `PORT` | int | `8080` | HTTP server port (`:8080`) |
-| `REDIS_URL` | string | `""` | Preferred Redis connection URL (supports auth/TLS via `redis://` or `rediss://`). If set, `REDIS_ADDR` is ignored. |
 | `REDIS_ADDR` | string | `localhost:6379` | Redis address for presence / shared runtime metadata |
 | `WORLD_ID` | string | `world-1` | Logical world/map instance ID |
 | `WORLD_WIDTH` | int | `100` | Grid/map width |

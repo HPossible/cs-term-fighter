@@ -123,7 +123,7 @@ func (h *Handlers) HandleGoogleCallback(w http.ResponseWriter, r *http.Request) 
 		Path:     "/",
 		HttpOnly: true,
 		Secure:   os.Getenv("COOKIE_SECURE") == "true",
-		SameSite: parseSameSite(os.Getenv("COOKIE_SAME_SITE")),
+		SameSite: http.SameSiteLaxMode,
 		MaxAge:   int(h.SessionTTL.Seconds()),
 	})
 
@@ -154,15 +154,4 @@ func generateOpaqueSessionToken() (string, error) {
 		return "", err
 	}
 	return hex.EncodeToString(buf), nil
-}
-
-func parseSameSite(raw string) http.SameSite {
-	switch strings.ToLower(strings.TrimSpace(raw)) {
-	case "none":
-		return http.SameSiteNoneMode
-	case "strict":
-		return http.SameSiteStrictMode
-	default:
-		return http.SameSiteLaxMode
-	}
 }

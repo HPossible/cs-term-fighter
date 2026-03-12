@@ -25,7 +25,7 @@ export function LoginPage() {
   ]
 
   const handleGoogleLogin = () => {
-    const apiBase = ((import.meta.env.VITE_API_BASE_URL as string | undefined) ?? '').replace(/\/$/, '')
+    const apiBase = (import.meta.env.VITE_API_BASE_URL as string | undefined)?.replace(/\/$/, '') || 'http://localhost:3001'
     window.location.href = `${apiBase}/auth/google`
   }
 
