@@ -7,6 +7,9 @@ Monorepo bootstrap for the CS Term Fighter stack:
 - `shared/`: shared cross-service types/interfaces
 - `k8s/`: future k3s manifests
 
+API docs:
+- Login/Auth API: `backend/LOGIN_API.md`
+
 ## Docker-Only Quick Start
 
 Run everything in containers (frontend + backend + world-server + postgres + redis):
