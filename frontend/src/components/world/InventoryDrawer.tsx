@@ -44,7 +44,6 @@ export function InventoryPanel({ terms, selectedTermIds, selectionError, onToggl
               }
             }}
             onMouseEnter={() => setHoveredTermId(term.id)}
-            onMouseLeave={() => setHoveredTermId((current) => (current === term.id ? null : current))}
           >
             <img className="term-icon-image" src={term.iconPath} alt={term.name} />
             <span className="term-icon-level">Lv {term.level}</span>

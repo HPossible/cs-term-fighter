@@ -75,8 +75,6 @@ export function WorldPage() {
 
   const [presence, setPresence] = useState<PresenceState>('connecting')
   const [worldError, setWorldError] = useState<string | null>(null)
-  const [worldId, setWorldId] = useState<string>('')
-  const [worldTick, setWorldTick] = useState<number>(0)
   const [worldMap, setWorldMap] = useState<WorldMapState | null>(null)
   const [snapshotPlayers, setSnapshotPlayers] = useState<SnapshotPlayer[]>([])
   const [encounters, setEncounters] = useState<WorldEncounter[]>([])
@@ -198,13 +196,6 @@ export function WorldPage() {
       }
     }
     return tiles
-  }, [worldMap])
-
-  const mapText = useMemo(() => {
-    if (!worldMap) return null
-    if (typeof worldMap.text === 'string' && worldMap.text.length > 0) return worldMap.text
-    if (!Array.isArray(worldMap.rows) || worldMap.rows.length !== worldMap.height) return null
-    return `${worldMap.width}\n${worldMap.height}\n${worldMap.tileSize}\n${worldMap.rows.join('\n')}\n`
   }, [worldMap])
 
   const devBattleUserByID = useMemo(() => {
@@ -345,8 +336,6 @@ export function WorldPage() {
   useEffect(() => {
     setPresence('connecting')
     setWorldError(null)
-    setWorldId('')
-    setWorldTick(0)
     setWorldMap(null)
     setSnapshotPlayers([])
     setEncounters([])
@@ -376,7 +365,6 @@ export function WorldPage() {
           return
         case 'connected':
           setPresence('connected')
-          setWorldId(event.worldId)
           if (event.map) setWorldMap(event.map)
           if (event.pokemons) setEncounters(event.pokemons)
           return
@@ -395,7 +383,6 @@ export function WorldPage() {
           setSelfPlayerId(null)
           return
         case 'world_tick':
-          setWorldTick(event.tick)
           if (event.map) setWorldMap(event.map)
           if (event.snapshot) setSnapshotPlayers(event.snapshot.players)
           if (event.pokemons) setEncounters(event.pokemons)
@@ -618,41 +605,17 @@ export function WorldPage() {
     <main className="world-layout">
       <section className="world-main">
         <header className="world-header">
-          <h1>CS Term Fighter World</h1>
+          <h1>CS Term Fighter</h1>
           <p>
             Signed in as <strong>{user?.username ?? 'Unknown'}</strong>{' '}
-            <button className="player-battle-button" type="button" onClick={() => void logout()}>
+            <button className="player-battle-button world-logout-button" type="button" onClick={() => void logout()}>
               Log out
             </button>
           </p>
           <p>
-            Backend-authoritative navigation (WASD/arrows). Connection: <strong>{presence}</strong>
-            {worldId ? (
-              <>
-                {' '}
-                | World: <code>{worldId}</code>
-              </>
-            ) : null}{' '}
-            | Tick: {worldTick} | Encounters: {encounters.length}
+            Use WASD/arrows for movement. Connection: <strong>{presence}</strong>. Owned Terms:{' '}
+            <strong>{ownedTerms.length}</strong>
           </p>
-          <p>
-            Current player: <code>{(selfPlayer?.id ?? requestedPlayerId) || '(auto-assigned by server)'}</code>
-            {selfPlayer ? (
-              <>
-                {' '}
-                | Position: ({selfPlayer.position.x}, {selfPlayer.position.y})
-              </>
-            ) : null}
-          </p>
-          <p>
-            World websocket: <code>{worldWSURL}</code>
-          </p>
-          {mapText ? (
-            <details className="world-map-text">
-              <summary>Server map.txt payload</summary>
-              <pre>{mapText}</pre>
-            </details>
-          ) : null}
           {worldError ? <p className="player-panel-muted">World connection error: {worldError}</p> : null}
           <p>
             Nearby players in range: <strong>{nearbyPlayers.length}</strong> | Nearby wild terms in range:{' '}
