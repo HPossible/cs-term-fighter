@@ -42,6 +42,7 @@ const (
 // Configuration Reading
 type config struct {
 	port                  int
+	redisURL              string
 	redisAddr             string
 	worldID               string
 	width                 int
@@ -113,6 +114,7 @@ func speciesFromEncounterTemplates(templates []gamemap.EncounterTemplate) []stri
 func loadConfig() config {
 	return config{
 		port:                  mustAtoi(getEnv("PORT", strconv.Itoa(defaultWorldPort)), defaultWorldPort),
+		redisURL:              strings.TrimSpace(getEnv("REDIS_URL", "")),
 		redisAddr:             getEnv("REDIS_ADDR", defaultRedisAddr),
 		worldID:               getEnv("WORLD_ID", defaultWorldID),
 		width:                 mustAtoi(getEnv("WORLD_WIDTH", strconv.Itoa(defaultWorldWidth)), defaultWorldWidth),
@@ -1055,7 +1057,18 @@ func main() {
 	cfg := loadConfig()
 	ctx := context.Background()
 
-	rdb := redis.NewClient(&redis.Options{Addr: cfg.redisAddr})
+	var redisOpts *redis.Options
+	if cfg.redisURL != "" {
+		parsed, err := redis.ParseURL(cfg.redisURL)
+		if err != nil {
+			log.Fatalf("invalid REDIS_URL: %v", err)
+		}
+		redisOpts = parsed
+	} else {
+		redisOpts = &redis.Options{Addr: cfg.redisAddr}
+	}
+
+	rdb := redis.NewClient(redisOpts)
 	if err := rdb.Ping(ctx).Err(); err != nil {
 		log.Printf("redis unavailable at startup: %v", err)
 	}
