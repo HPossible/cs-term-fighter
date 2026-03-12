@@ -103,6 +103,12 @@ type BattleState struct {
 	Version          int64           `json:"version"`
 }
 
+type WildCatalogTerm struct {
+	TermKey string `json:"termKey"`
+	Name    string `json:"name"`
+	Rarity  string `json:"rarity,omitempty"`
+}
+
 func (b *BattleState) SideForPlayer(playerID string) (*BattleSideState, *BattleSideState, error) {
 	if b.PlayerA.PlayerID == playerID {
 		return &b.PlayerA, &b.PlayerB, nil

@@ -18,6 +18,13 @@ func (fakeInventoryStore) ListOwnedTerms(_ context.Context, _ string) ([]battle.
 	return []battle.BattleTermState{}, nil
 }
 
+func (fakeInventoryStore) ListWildCatalogTerms(_ context.Context) ([]battle.WildCatalogTerm, error) {
+	return []battle.WildCatalogTerm{
+		{TermKey: "react", Name: "React", Rarity: "COMMON"},
+		{TermKey: "claude", Name: "Claude", Rarity: "LEGENDARY"},
+	}, nil
+}
+
 func (fakeService) CreateBattle(_ context.Context, _, _ string, _ []string, _ []string) (*battle.BattleState, error) {
 	return &battle.BattleState{BattleID: "b1", Status: battle.BattleStatusOngoing}, nil
 }
@@ -116,5 +123,21 @@ func TestHandleSubmitActionRequiresAuth(t *testing.T) {
 
 	if rec.Code != http.StatusUnauthorized {
 		t.Fatalf("expected 401, got %d", rec.Code)
+	}
+}
+
+func TestHandleListInternalWildTerms(t *testing.T) {
+	h := NewBattleHandlers(fakeService{}, fakeInventoryStore{}, true)
+	req := httptest.NewRequest(http.MethodGet, "/api/internal/wild-terms", nil)
+	rec := httptest.NewRecorder()
+
+	h.HandleListInternalWildTerms(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d", rec.Code)
+	}
+	body := rec.Body.String()
+	if !strings.Contains(body, `"terms"`) || !strings.Contains(body, `"React"`) || !strings.Contains(body, `"Claude"`) {
+		t.Fatalf("unexpected payload: %s", body)
 	}
 }

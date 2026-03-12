@@ -4,12 +4,14 @@ import { InventoryPanel } from '../components/world/InventoryDrawer'
 import { PlayerInfoPanel } from '../components/world/PlayerInfoPanel'
 import { WorldCanvas } from '../components/world/WorldCanvas'
 import backgroundMusic from '../assets/backgroundmusic.mp3'
+import { clampAudioVolume, toggleMuted, volumePercentToUnit } from '../lib/audioUiLogic'
 import { useAudioSettings } from '../lib/audioSettingsHooks'
 import { useAuth } from '../lib/authHooks'
 import { createDevWildBattle, getDevBattleUsers,  getInventory, type DevBattleUser } from '../lib/battleApi'
 import { readTransitionToken, usePageTransition } from '../lib/pageTransitionHooks'
 import { generateTerrain } from '../lib/worldLogic'
 import { resolveTermImageUrl } from '../lib/termImage'
+import { colorFromID, isBattleEligiblePlayerID, mapCharToTileType, shortNameFromID } from '../lib/worldPageLogic'
 import {
   WorldSocketApi,
   defaultWorldSocketURL,
@@ -49,24 +51,10 @@ type OutgoingBattleInvite = {
   expiresAt?: string
 }
 
-function mapCharToTileType(ch: string, x: number, y: number): TerrainTile['type'] {
-  if (ch === '#') {
-    return (x * 13 + y * 7) % 5 === 0 ? 'rock' : 'tree'
-  }
-  if (ch === '~') return 'water'
-  if (ch === '.') return 'path'
-  if (ch === 'G') return 'tall_grass'
-  if (ch === 'H') return 'bridge'
-  if (ch === 'D') return 'path'
-  if (ch === 'S') return 'path'
-  return 'grass'
-}
-
 const DEFAULT_ELO = 1200
 const DEFAULT_AVATAR = '/avatars/placeholder.png'
 const BATTLE_ROUTE_FALLBACK_MS = 300
 type PresenceState = 'connecting' | 'connected' | 'closed'
-const UUID_LIKE_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
 
 
@@ -277,7 +265,7 @@ export function WorldPage() {
     const music = musicRef.current
     if (!music) return
     music.muted = musicMuted
-    music.volume = Math.max(0, Math.min(musicVolume, 1))
+    music.volume = clampAudioVolume(musicVolume)
     if (!musicMuted) void music.play().catch(() => {})
   }, [musicMuted, musicVolume])
 
@@ -772,7 +760,7 @@ export function WorldPage() {
           <div className="settings-row">
             <button
               className="speaker-toggle"
-              onClick={() => setMusicMuted((value) => !value)}
+              onClick={() => setMusicMuted((value) => toggleMuted(value))}
               aria-label={musicMuted ? 'Unmute audio' : 'Mute audio'}
             >
               <svg viewBox="0 0 28 28" aria-hidden="true">
@@ -799,7 +787,7 @@ export function WorldPage() {
               min={0}
               max={100}
               value={Math.round(musicVolume * 100)}
-              onChange={(event) => setMusicVolume(Number(event.target.value) / 100)}
+              onChange={(event) => setMusicVolume(volumePercentToUnit(Number(event.target.value)))}
             />
           </label>
         </div>
@@ -832,26 +820,4 @@ function resolveDisplayProfile(id: string, knownProfiles: Map<string, DevBattleU
     avatarUrl: DEFAULT_AVATAR,
     color: colorFromID(id),
   }
-}
-
-function shortNameFromID(id: string): string {
-  if (id.length === 0) return 'guest'
-  if (id.length <= 10) return id
-  return `${id.slice(0, 8)}...`
-}
-
-function isBattleEligiblePlayerID(playerID: string, eligibleIDs: Set<string>): boolean {
-  const trimmed = playerID.trim()
-  if (!UUID_LIKE_PATTERN.test(trimmed)) return false
-  if (eligibleIDs.size === 0) return true
-  return eligibleIDs.has(trimmed)
-}
-
-function colorFromID(id: string): string {
-  let hash = 0
-  for (let i = 0; i < id.length; i += 1) {
-    hash = (hash * 31 + id.charCodeAt(i)) >>> 0
-  }
-  const hue = hash % 360
-  return `hsl(${hue}, 70%, 60%)`
 }
