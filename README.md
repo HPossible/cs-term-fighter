@@ -85,3 +85,17 @@ cd frontend && npm run build
 cd backend && go build ./...
 cd world-server && go build ./...
 ```
+
+## Automated Tests
+
+Run the full automated test suite for the whole repo with either of these commands from the repo root:
+
+```bash
+make test
+```
+
+or
+
+```bash
+./scripts/test-all.sh
+```
