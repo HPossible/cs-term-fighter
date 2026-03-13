@@ -67,6 +67,9 @@ function renderHud(
 }
 
 export function BattleSceneStage({ me, opponent, myActiveTerm, opponentActiveTerm }: BattleSceneStageProps) {
+  const opponentImageSrc = resolveTermImageUrl(opponentActiveTerm?.imageUrl, opponentActiveTerm?.termKey, opponentActiveTerm?.name)
+  const selfImageSrc = resolveTermImageUrl(myActiveTerm?.imageUrl, myActiveTerm?.termKey, myActiveTerm?.name)
+
   return (
     <section className="battle-stage">
       <div className="battle-stage-glow" aria-hidden="true" />
@@ -74,13 +77,13 @@ export function BattleSceneStage({ me, opponent, myActiveTerm, opponentActiveTer
       <article className="battle-combatant battle-combatant-opponent">
         {renderHud(opponent, opponentActiveTerm, 'opponent', true)}
         <img
+          key={`opponent:${opponentActiveTerm?.ownedTermId ?? opponentActiveTerm?.termKey ?? opponentActiveTerm?.name ?? 'none'}:${opponentImageSrc}`}
           className="battle-sprite battle-sprite-opponent"
-          src={resolveTermImageUrl(opponentActiveTerm?.imageUrl, opponentActiveTerm?.termKey, opponentActiveTerm?.name)}
+          src={opponentImageSrc}
           alt={opponentActiveTerm?.name || 'Opponent term'}
           onError={(event) => {
             const image = event.currentTarget
-            if (image.dataset.fallbackApplied === '1') return
-            image.dataset.fallbackApplied = '1'
+            image.onerror = null
             image.src = PLACEHOLDER_IMAGE
           }}
         />
@@ -90,13 +93,13 @@ export function BattleSceneStage({ me, opponent, myActiveTerm, opponentActiveTer
       <article className="battle-combatant battle-combatant-self">
         {renderHud(me, myActiveTerm, 'self', true)}
         <img
+          key={`self:${myActiveTerm?.ownedTermId ?? myActiveTerm?.termKey ?? myActiveTerm?.name ?? 'none'}:${selfImageSrc}`}
           className="battle-sprite battle-sprite-self"
-          src={resolveTermImageUrl(myActiveTerm?.imageUrl, myActiveTerm?.termKey, myActiveTerm?.name)}
+          src={selfImageSrc}
           alt={myActiveTerm?.name || 'Your term'}
           onError={(event) => {
             const image = event.currentTarget
-            if (image.dataset.fallbackApplied === '1') return
-            image.dataset.fallbackApplied = '1'
+            image.onerror = null
             image.src = PLACEHOLDER_IMAGE
           }}
         />

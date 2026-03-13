@@ -314,34 +314,117 @@ func (r *UserRepo) EnsureStarterRoster(ctx context.Context, userID string, roste
 	if userID == "" {
 		return fmt.Errorf("user id is required")
 	}
-	var termDefinitionID string
-	var termKey string
-	var termName string
-	if err := r.db.QueryRow(ctx, `SELECT id::text, COALESCE(term_key, ''), COALESCE(name, '') FROM term_definitions ORDER BY random() LIMIT 1`).Scan(&termDefinitionID, &termKey, &termName); err != nil {
+	if _, err := uuid.Parse(userID); err != nil {
+		return fmt.Errorf("invalid user id")
+	}
+
+	if rosterSize <= 0 {
+		rosterSize = 3
+	}
+
+	tx, err := r.db.BeginTx(ctx, pgx.TxOptions{})
+	if err != nil {
+		return err
+	}
+	defer func() {
+		_ = tx.Rollback(ctx)
+	}()
+
+	var existingCount int
+	if err := tx.QueryRow(ctx, `SELECT COUNT(*) FROM owned_terms WHERE user_id = $1::uuid`, userID).Scan(&existingCount); err != nil {
+		return err
+	}
+	if existingCount >= rosterSize {
+		return tx.Commit(ctx)
+	}
+
+	needed := rosterSize - existingCount
+	if needed <= 0 {
+		return tx.Commit(ctx)
+	}
+
+	type starterCandidate struct {
+		definitionID string
+		termKey      string
+		termName     string
+	}
+	candidates := make([]starterCandidate, 0, needed)
+	rows, err := tx.Query(ctx, `
+		SELECT
+			td.id::text,
+			COALESCE(td.term_key, ''),
+			COALESCE(td.name, '')
+		FROM term_definitions td
+		WHERE UPPER(COALESCE(td.rarity, '')) IN ('COMMON', 'RARE')
+		  AND NOT EXISTS (
+			SELECT 1
+			FROM owned_terms ot
+			WHERE ot.user_id = $1::uuid
+			  AND ot.term_definition_id = td.id
+		  )
+		ORDER BY random()
+		LIMIT $2
+	`, userID, needed)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+
+	for rows.Next() {
+		var c starterCandidate
+		if err := rows.Scan(&c.definitionID, &c.termKey, &c.termName); err != nil {
+			return err
+		}
+		candidates = append(candidates, c)
+	}
+	if err := rows.Err(); err != nil {
 		return err
 	}
 
-	ownedTermID := uuid.NewString()
-	if strings.TrimSpace(termKey) == "" {
-		termKey = termName
+	if len(candidates) < needed {
+		return fmt.Errorf("insufficient common/rare term definitions to provision starter roster")
 	}
-	stats := battle.GenerateTermStatsForTerm(termKey, battle.MinTermLevel)
 
-	_, err := r.db.Exec(ctx, `
-		INSERT INTO owned_terms (
-			id,
-			user_id,
-			term_definition_id,
-			level,
-			xp,
-			current_hp,
-			max_hp,
-			power
-		)
-		VALUES ($1::uuid, $2::uuid, $3::uuid, $4, 0, $5, $5, $6)
-		ON CONFLICT (user_id, term_definition_id) DO NOTHING
-	`, ownedTermID, userID, termDefinitionID, battle.MinTermLevel, stats.MaxHP, stats.Power)
-	return err
+	for _, candidate := range candidates {
+		ownedTermID := uuid.NewString()
+		termKey := strings.TrimSpace(candidate.termKey)
+		if termKey == "" {
+			termKey = candidate.termName
+		}
+		stats := battle.GenerateTermStatsForTerm(termKey, battle.MinTermLevel)
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO owned_terms (
+				id,
+				user_id,
+				term_definition_id,
+				level,
+				xp,
+				current_hp,
+				max_hp,
+				power
+			)
+			VALUES ($1::uuid, $2::uuid, $3::uuid, $4, 0, $5, $5, $6)
+			ON CONFLICT (user_id, term_definition_id) DO NOTHING
+		`, ownedTermID, userID, candidate.definitionID, battle.MinTermLevel, stats.MaxHP, stats.Power); err != nil {
+			return err
+		}
+	}
+
+	if err := tx.QueryRow(ctx, `SELECT COUNT(*) FROM owned_terms WHERE user_id = $1::uuid`, userID).Scan(&existingCount); err != nil {
+		return err
+	}
+	if existingCount < rosterSize {
+		return fmt.Errorf("failed to provision full starter roster")
+	}
+
+	return tx.Commit(ctx)
+}
+
+func min(a, b int) int {
+	if a < b {
+		return a
+	}
+	return b
 }
 
 func (r *UserRepo) BackfillOwnedTermsLevelOne(ctx context.Context) error {
