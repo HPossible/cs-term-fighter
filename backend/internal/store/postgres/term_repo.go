@@ -179,6 +179,16 @@ func (r *TermRepo) LoadBattleSide(ctx context.Context, userID string, limit int,
 	}
 
 	if side.Username == "" {
+		var userExists bool
+		if err := r.db.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM users WHERE id = $1::uuid)`, userID).Scan(&userExists); err != nil {
+			return battle.BattleSideState{}, err
+		}
+		if userExists {
+			if len(normalizedSelected) > 0 {
+				return battle.BattleSideState{}, battle.NewError(http.StatusUnprocessableEntity, "selected terms are invalid for this roster")
+			}
+			return battle.BattleSideState{}, battle.NewError(http.StatusUnprocessableEntity, "player has no usable terms")
+		}
 		return battle.BattleSideState{}, battle.NewError(http.StatusNotFound, "user not found")
 	}
 	firstAlive := side.FirstAvailableTermIndex()

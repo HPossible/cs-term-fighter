@@ -22,6 +22,8 @@ function displayHp(value: number): number {
 const PLACEHOLDER_IMAGE = fallbackTermImageUrl()
 
 export function ActiveTermPanel({ label, side, activeTerm, emptyMessage }: ActiveTermPanelProps) {
+  const imageSrc = activeTerm ? resolveTermImageUrl(activeTerm.imageUrl, activeTerm.termKey, activeTerm.name) : PLACEHOLDER_IMAGE
+
   return (
     <article className="battle-side-card">
       <h2>{label}</h2>
@@ -37,13 +39,13 @@ export function ActiveTermPanel({ label, side, activeTerm, emptyMessage }: Activ
             <div className="battle-active-term">
               <div className="battle-term-head">
                 <img
+                  key={`${activeTerm.ownedTermId}:${imageSrc}`}
                   className="battle-term-image"
-                  src={resolveTermImageUrl(activeTerm.imageUrl, activeTerm.termKey, activeTerm.name)}
+                  src={imageSrc}
                   alt={activeTerm.name}
                   onError={(event) => {
                     const image = event.currentTarget
-                    if (image.dataset.fallbackApplied === '1') return
-                    image.dataset.fallbackApplied = '1'
+                    image.onerror = null
                     image.src = PLACEHOLDER_IMAGE
                   }}
                 />

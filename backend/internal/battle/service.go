@@ -623,9 +623,14 @@ func (s *Service) maybeResolveWildTurn(ctx context.Context, state *BattleState) 
 	if attacker == nil || defender == nil || len(attacker.Moves) == 0 {
 		return nil
 	}
+	if !hasUsableMoves(attacker) {
+		state.AppendEvent("NO_MOVES_LEFT", attackerSide.PlayerID, fmt.Sprintf("%s has no moves left", attacker.Name))
+		return s.finishTurnAfterAction(ctx, state, attackerSide, defenderSide, false)
+	}
 	moveID := pickWildMove(attacker, state.BattleID, state.Turn)
 	if moveID == "" {
-		moveID = attacker.Moves[0].MoveID
+		state.AppendEvent("NO_MOVES_LEFT", attackerSide.PlayerID, fmt.Sprintf("%s has no moves left", attacker.Name))
+		return s.finishTurnAfterAction(ctx, state, attackerSide, defenderSide, false)
 	}
 	return s.executeMoveAction(ctx, state, attackerSide.PlayerID, moveID)
 }
@@ -657,7 +662,7 @@ func pickWildMove(attacker *BattleTermState, battleID string, turn int) string {
 		totalWeight += weight
 	}
 	if len(candidates) == 0 {
-		return attacker.Moves[0].MoveID
+		return ""
 	}
 
 	roll := deterministicRange(fmt.Sprintf("%s:%d:%s:wild-move", battleID, turn, attacker.OwnedTermID), 1, totalWeight)
@@ -669,6 +674,18 @@ func pickWildMove(attacker *BattleTermState, battleID string, turn int) string {
 		}
 	}
 	return attacker.Moves[candidates[len(candidates)-1].index].MoveID
+}
+
+func hasUsableMoves(attacker *BattleTermState) bool {
+	if attacker == nil {
+		return false
+	}
+	for _, move := range attacker.Moves {
+		if move.Remaining > 0 {
+			return true
+		}
+	}
+	return false
 }
 
 func applyPreDamageModifiers(state *BattleState, attacker *BattleTermState, move BattleMove, damage int) int {
