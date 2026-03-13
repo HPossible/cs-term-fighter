@@ -10,6 +10,19 @@ import pythonIcon from '../assets/terms/python.png'
 import reactIcon from '../assets/terms/react.png'
 import recursionIcon from '../assets/terms/recursion.png'
 
+const PRODUCTION_BACKEND_BASE_URL = 'https://cs-term-fighter-backend.onrender.com'
+const LOCAL_BACKEND_BASE_URL = 'http://localhost:3001'
+
+function defaultApiBase(): string {
+  if (typeof window !== 'undefined') {
+    const host = window.location.hostname.toLowerCase()
+    if (host === 'localhost' || host === '127.0.0.1') {
+      return LOCAL_BACKEND_BASE_URL
+    }
+  }
+  return PRODUCTION_BACKEND_BASE_URL
+}
+
 export function LoginPage() {
   const terms = [
     { name: 'PYTHON', src: pythonIcon },
@@ -25,7 +38,9 @@ export function LoginPage() {
   ]
 
   const handleGoogleLogin = () => {
-    const apiBase = (import.meta.env.VITE_API_BASE_URL as string | undefined)?.replace(/\/$/, '') || 'http://localhost:3001'
+    const apiBase =
+      (import.meta.env.VITE_API_BASE_URL as string | undefined)?.trim().replace(/\/+$/, '')
+      || defaultApiBase()
     window.location.href = `${apiBase}/auth/google`
   }
 

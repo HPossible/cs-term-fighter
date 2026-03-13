@@ -85,3 +85,49 @@ cd frontend && npm run build
 cd backend && go build ./...
 cd world-server && go build ./...
 ```
+
+## Automated Tests
+
+Run the full automated test suite for the whole repo with either of these commands from the repo root:
+
+```bash
+make test
+```
+
+or
+
+```bash
+./scripts/test-all.sh
+```
+## Render + Vercel Deployment (Current Setup)
+
+Production endpoints:
+- Frontend: `https://cs-term-fighter.vercel.app`
+- Backend: `https://cs-term-fighter-backend.onrender.com`
+- World server: `https://cs-term-fighter-world-server.onrender.com`
+
+### Frontend (Vercel) env vars
+
+- `VITE_API_BASE_URL=https://cs-term-fighter-backend.onrender.com`
+- `VITE_WORLD_WS_URL=wss://cs-term-fighter-world-server.onrender.com/ws`
+- `VITE_WORLD_API_BASE_URL=https://cs-term-fighter-world-server.onrender.com`
+
+### Backend (Render) env vars
+
+- `FRONTEND_ORIGIN=https://cs-term-fighter.vercel.app`
+- `COOKIE_SECURE=true`
+- `COOKIE_SAMESITE=none`
+- `GOOGLE_REDIRECT_URL=https://cs-term-fighter-backend.onrender.com/auth/google/callback`
+- Set your existing hidden values for:
+  - `DATABASE_URL`
+  - `REDIS_URL`
+  - `GOOGLE_CLIENT_ID`
+  - `GOOGLE_CLIENT_SECRET`
+  - `JWT_SECRET`
+
+### World server (Render) env vars
+
+- `BATTLE_API_BASE_URL=https://cs-term-fighter-backend.onrender.com`
+- Set your Redis env:
+  - Preferred: `REDIS_URL=rediss://...` (supported by this branch)
+  - Local-style fallback: `REDIS_ADDR=host:port`

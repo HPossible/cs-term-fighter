@@ -145,7 +145,7 @@ const KEY_TO_DIRECTION: Record<string, keyof MovementInput> = {
 }
 
 export function defaultWorldSocketURL(): string {
-  const configuredURL = import.meta.env.VITE_WORLD_WS_URL as string | undefined
+  const configuredURL = (import.meta.env.VITE_WORLD_WS_URL as string | undefined)?.trim()
   if (configuredURL && configuredURL.length > 0) {
     return configuredURL
   }
@@ -154,8 +154,13 @@ export function defaultWorldSocketURL(): string {
     return 'ws://localhost:8080/ws'
   }
 
+  const hostName = window.location.hostname.toLowerCase()
+  if (hostName !== 'localhost' && hostName !== '127.0.0.1') {
+    return 'wss://cs-term-fighter-world-server.onrender.com/ws'
+  }
+
   const protocol = window.location.protocol === 'https:' ? 'wss' : 'ws'
-  const configuredHost = import.meta.env.VITE_WORLD_WS_HOST as string | undefined
+  const configuredHost = (import.meta.env.VITE_WORLD_WS_HOST as string | undefined)?.trim()
   const host = configuredHost && configuredHost.length > 0 ? configuredHost : `${window.location.hostname}:8080`
   return `${protocol}://${host}/ws`
 }

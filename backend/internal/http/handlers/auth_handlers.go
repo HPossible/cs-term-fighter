@@ -4,7 +4,6 @@ import (
 	"context"
 	"log"
 	"net/http"
-	"os"
 
 	"cs-term-fighter/backend/internal/http/middleware"
 	"cs-term-fighter/backend/internal/session"
@@ -60,13 +59,19 @@ func (h *AuthHandlers) HandleLogout(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	secureCookie := session.CookieSecureFromEnv()
+	sameSitePolicy := session.CookieSameSiteFromEnv()
+	if sameSitePolicy == http.SameSiteNoneMode {
+		secureCookie = true
+	}
+
 	http.SetCookie(w, &http.Cookie{
 		Name:     session.CookieName,
 		Value:    "",
 		Path:     "/",
 		HttpOnly: true,
-		Secure:   os.Getenv("COOKIE_SECURE") == "true",
-		SameSite: http.SameSiteLaxMode,
+		Secure:   secureCookie,
+		SameSite: sameSitePolicy,
 		MaxAge:   -1,
 	})
 

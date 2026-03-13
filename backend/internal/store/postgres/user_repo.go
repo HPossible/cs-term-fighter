@@ -330,6 +330,11 @@ func (r *UserRepo) EnsureStarterRoster(ctx context.Context, userID string, roste
 		_ = tx.Rollback(ctx)
 	}()
 
+	var lockedUserID string
+	if err := tx.QueryRow(ctx, `SELECT id::text FROM users WHERE id = $1::uuid FOR UPDATE`, userID).Scan(&lockedUserID); err != nil {
+		return err
+	}
+
 	var existingCount int
 	if err := tx.QueryRow(ctx, `SELECT COUNT(*) FROM owned_terms WHERE user_id = $1::uuid`, userID).Scan(&existingCount); err != nil {
 		return err
@@ -343,12 +348,12 @@ func (r *UserRepo) EnsureStarterRoster(ctx context.Context, userID string, roste
 		return tx.Commit(ctx)
 	}
 
-	type starterCandidate struct {
+	type starterTermSeed struct {
 		definitionID string
 		termKey      string
 		termName     string
 	}
-	candidates := make([]starterCandidate, 0, needed)
+	seeds := make([]starterTermSeed, 0, needed)
 	rows, err := tx.Query(ctx, `
 		SELECT
 			td.id::text,
@@ -371,25 +376,24 @@ func (r *UserRepo) EnsureStarterRoster(ctx context.Context, userID string, roste
 	defer rows.Close()
 
 	for rows.Next() {
-		var c starterCandidate
-		if err := rows.Scan(&c.definitionID, &c.termKey, &c.termName); err != nil {
+		var seed starterTermSeed
+		if err := rows.Scan(&seed.definitionID, &seed.termKey, &seed.termName); err != nil {
 			return err
 		}
-		candidates = append(candidates, c)
+		seeds = append(seeds, seed)
 	}
 	if err := rows.Err(); err != nil {
 		return err
 	}
 
-	if len(candidates) < needed {
+	if len(seeds) < needed {
 		return fmt.Errorf("insufficient common/rare term definitions to provision starter roster")
 	}
 
-	for _, candidate := range candidates {
-		ownedTermID := uuid.NewString()
-		termKey := strings.TrimSpace(candidate.termKey)
+	for _, seed := range seeds {
+		termKey := strings.TrimSpace(seed.termKey)
 		if termKey == "" {
-			termKey = candidate.termName
+			termKey = seed.termName
 		}
 		stats := battle.GenerateTermStatsForTerm(termKey, battle.MinTermLevel)
 		if _, err := tx.Exec(ctx, `
@@ -405,7 +409,7 @@ func (r *UserRepo) EnsureStarterRoster(ctx context.Context, userID string, roste
 			)
 			VALUES ($1::uuid, $2::uuid, $3::uuid, $4, 0, $5, $5, $6)
 			ON CONFLICT (user_id, term_definition_id) DO NOTHING
-		`, ownedTermID, userID, candidate.definitionID, battle.MinTermLevel, stats.MaxHP, stats.Power); err != nil {
+		`, uuid.NewString(), userID, seed.definitionID, battle.MinTermLevel, stats.MaxHP, stats.Power); err != nil {
 			return err
 		}
 	}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -70,16 +71,22 @@ func NewRouter(
 }
 
 func withCORS(next http.Handler, frontendOrigin string) http.Handler {
-	originAllow := strings.TrimSpace(frontendOrigin)
-	if originAllow == "" {
-		originAllow = "http://localhost:5173"
+	allowedOrigins := parseAllowedOrigins(frontendOrigin)
+	if len(allowedOrigins) == 0 {
+		allowedOrigins = map[string]struct{}{
+			"http://localhost:5173": {},
+		}
 	}
 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if requestOrigin := strings.TrimSpace(r.Header.Get("Origin")); requestOrigin != "" && requestOrigin == originAllow {
-			w.Header().Set("Access-Control-Allow-Origin", requestOrigin)
-			w.Header().Set("Access-Control-Allow-Credentials", "true")
-			w.Header().Set("Vary", "Origin")
+		requestOriginRaw := strings.TrimSpace(r.Header.Get("Origin"))
+		requestOrigin := normalizeOrigin(requestOriginRaw)
+		if requestOrigin != "" {
+			if _, ok := allowedOrigins[requestOrigin]; ok {
+				w.Header().Set("Access-Control-Allow-Origin", requestOriginRaw)
+				w.Header().Set("Access-Control-Allow-Credentials", "true")
+				w.Header().Set("Vary", "Origin")
+			}
 		}
 		w.Header().Set("Access-Control-Allow-Methods", "GET,POST,OPTIONS")
 		w.Header().Set("Access-Control-Allow-Headers", "Content-Type")
@@ -89,6 +96,35 @@ func withCORS(next http.Handler, frontendOrigin string) http.Handler {
 		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+func parseAllowedOrigins(raw string) map[string]struct{} {
+	allowed := map[string]struct{}{}
+	for _, part := range strings.Split(raw, ",") {
+		origin := normalizeOrigin(part)
+		if origin == "" {
+			continue
+		}
+		allowed[origin] = struct{}{}
+	}
+	return allowed
+}
+
+func normalizeOrigin(value string) string {
+	trimmed := strings.TrimSpace(value)
+	if trimmed == "" {
+		return ""
+	}
+	trimmed = strings.TrimSuffix(trimmed, "/")
+	parsed, err := url.Parse(trimmed)
+	if err != nil || parsed.Scheme == "" || parsed.Host == "" {
+		return strings.ToLower(trimmed)
+	}
+	normalized := strings.ToLower(parsed.Scheme) + "://" + strings.ToLower(parsed.Host)
+	if parsed.Port() == "" {
+		return normalized
+	}
+	return normalized
 }
 
 func writeJSON(w http.ResponseWriter, status int, payload any) {

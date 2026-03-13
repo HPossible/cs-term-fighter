@@ -1,9 +1,29 @@
 import type { BattleState, CreateBattleResponse } from '../types/battle.js'
 import type { OwnedTermInventoryEntry } from '../types/inventory.js'
 
-const API_BASE =
-  ((import.meta as ImportMeta & { env?: Record<string, string | undefined> }).env?.VITE_API_BASE_URL as string | undefined)
-  ?? ''
+const PRODUCTION_BACKEND_BASE_URL = 'https://cs-term-fighter-backend.onrender.com'
+const LOCAL_BACKEND_BASE_URL = 'http://localhost:3001'
+
+const API_BASE = resolveApiBase()
+
+function resolveApiBase(): string {
+  const configured =
+    ((import.meta as ImportMeta & { env?: Record<string, string | undefined> }).env?.VITE_API_BASE_URL as string | undefined)
+      ?.trim()
+      .replace(/\/+$/, '')
+  if (configured) {
+    return configured
+  }
+
+  if (typeof window !== 'undefined') {
+    const host = window.location.hostname.toLowerCase()
+    if (host === 'localhost' || host === '127.0.0.1') {
+      return LOCAL_BACKEND_BASE_URL
+    }
+  }
+
+  return PRODUCTION_BACKEND_BASE_URL
+}
 
 type JsonObject = Record<string, unknown>
 
