@@ -1,8 +1,28 @@
 import type { WorldEncounter } from '../types/world.js'
 
-const WORLD_API_BASE =
-  ((import.meta as ImportMeta & { env?: Record<string, string | undefined> }).env?.VITE_WORLD_API_BASE_URL as string | undefined)
-  ?? 'http://localhost:8080'
+const PRODUCTION_WORLD_API_BASE_URL = 'https://cs-term-fighter-world-server.onrender.com'
+const LOCAL_WORLD_API_BASE_URL = 'http://localhost:8080'
+
+const WORLD_API_BASE = resolveWorldApiBase()
+
+function resolveWorldApiBase(): string {
+  const configured =
+    ((import.meta as ImportMeta & { env?: Record<string, string | undefined> }).env?.VITE_WORLD_API_BASE_URL as string | undefined)
+      ?.trim()
+      .replace(/\/+$/, '')
+  if (configured) {
+    return configured
+  }
+
+  if (typeof window !== 'undefined') {
+    const host = window.location.hostname.toLowerCase()
+    if (host === 'localhost' || host === '127.0.0.1') {
+      return LOCAL_WORLD_API_BASE_URL
+    }
+  }
+
+  return PRODUCTION_WORLD_API_BASE_URL
+}
 
 type EncounterListResponse = {
   worldId: string

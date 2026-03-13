@@ -117,13 +117,20 @@ func (h *Handlers) HandleGoogleCallback(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
+	secureCookie := session.CookieSecureFromEnv()
+	sameSitePolicy := session.CookieSameSiteFromEnv()
+	if sameSitePolicy == http.SameSiteNoneMode {
+		// Browsers require Secure=true for SameSite=None cookies.
+		secureCookie = true
+	}
+
 	http.SetCookie(w, &http.Cookie{
 		Name:     session.CookieName,
 		Value:    sessionToken,
 		Path:     "/",
 		HttpOnly: true,
-		Secure:   os.Getenv("COOKIE_SECURE") == "true",
-		SameSite: http.SameSiteLaxMode,
+		Secure:   secureCookie,
+		SameSite: sameSitePolicy,
 		MaxAge:   int(h.SessionTTL.Seconds()),
 	})
 
