@@ -40,3 +40,4 @@ CS 130 Project Design Doc (4).pdf
 # Go build cache
 .gocache/
 **/.gocache/
+.cache/
