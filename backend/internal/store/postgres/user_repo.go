@@ -314,34 +314,94 @@ func (r *UserRepo) EnsureStarterRoster(ctx context.Context, userID string, roste
 	if userID == "" {
 		return fmt.Errorf("user id is required")
 	}
-	var termDefinitionID string
-	var termKey string
-	var termName string
-	if err := r.db.QueryRow(ctx, `SELECT id::text, COALESCE(term_key, ''), COALESCE(name, '') FROM term_definitions ORDER BY random() LIMIT 1`).Scan(&termDefinitionID, &termKey, &termName); err != nil {
+	if rosterSize <= 0 {
+		return nil
+	}
+
+	tx, err := r.db.BeginTx(ctx, pgx.TxOptions{})
+	if err != nil {
+		return err
+	}
+	defer func() {
+		_ = tx.Rollback(ctx)
+	}()
+
+	var lockedUserID string
+	if err := tx.QueryRow(ctx, `SELECT id::text FROM users WHERE id = $1::uuid FOR UPDATE`, userID).Scan(&lockedUserID); err != nil {
 		return err
 	}
 
-	ownedTermID := uuid.NewString()
-	if strings.TrimSpace(termKey) == "" {
-		termKey = termName
+	var ownedCount int
+	if err := tx.QueryRow(ctx, `SELECT COUNT(*) FROM owned_terms WHERE user_id = $1::uuid`, userID).Scan(&ownedCount); err != nil {
+		return err
 	}
-	stats := battle.GenerateTermStatsForTerm(termKey, battle.MinTermLevel)
+	if ownedCount > 0 {
+		return tx.Commit(ctx)
+	}
 
-	_, err := r.db.Exec(ctx, `
-		INSERT INTO owned_terms (
-			id,
-			user_id,
-			term_definition_id,
-			level,
-			xp,
-			current_hp,
-			max_hp,
-			power
+	rows, err := tx.Query(ctx, `
+		SELECT
+			td.id::text,
+			COALESCE(td.term_key, ''),
+			COALESCE(td.name, '')
+		FROM term_definitions td
+		WHERE NOT EXISTS (
+			SELECT 1
+			FROM owned_terms ot
+			WHERE ot.user_id = $1::uuid
+			  AND ot.term_definition_id = td.id
 		)
-		VALUES ($1::uuid, $2::uuid, $3::uuid, $4, 0, $5, $5, $6)
-		ON CONFLICT (user_id, term_definition_id) DO NOTHING
-	`, ownedTermID, userID, termDefinitionID, battle.MinTermLevel, stats.MaxHP, stats.Power)
-	return err
+		ORDER BY random()
+		LIMIT $2
+	`, userID, rosterSize)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+
+	type starterTermSeed struct {
+		definitionID string
+		termKey      string
+		termName     string
+	}
+
+	seeds := make([]starterTermSeed, 0, rosterSize)
+	for rows.Next() {
+		var seed starterTermSeed
+		if err := rows.Scan(&seed.definitionID, &seed.termKey, &seed.termName); err != nil {
+			return err
+		}
+		seeds = append(seeds, seed)
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+
+	for _, seed := range seeds {
+		termKey := seed.termKey
+		if strings.TrimSpace(termKey) == "" {
+			termKey = seed.termName
+		}
+		stats := battle.GenerateTermStatsForTerm(termKey, battle.MinTermLevel)
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO owned_terms (
+				id,
+				user_id,
+				term_definition_id,
+				level,
+				xp,
+				current_hp,
+				max_hp,
+				power
+			)
+			VALUES ($1::uuid, $2::uuid, $3::uuid, $4, 0, $5, $5, $6)
+			ON CONFLICT (user_id, term_definition_id) DO NOTHING
+		`, uuid.NewString(), userID, seed.definitionID, battle.MinTermLevel, stats.MaxHP, stats.Power); err != nil {
+			return err
+		}
+	}
+
+	return tx.Commit(ctx)
 }
 
 func (r *UserRepo) BackfillOwnedTermsLevelOne(ctx context.Context) error {
