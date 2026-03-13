@@ -22,6 +22,11 @@ import (
 	"github.com/gorilla/websocket"
 )
 
+// Test organization for TAs:
+// 1. Boot a real world-server process on an ephemeral port.
+// 2. Wait for the public /health endpoint as the readiness gate.
+// 3. Drive the public /ws websocket API with multiple clients and compare their authoritative snapshots.
+
 type tilePos struct {
 	X int `json:"X"`
 	Y int `json:"Y"`
@@ -70,6 +75,10 @@ func (b *synchronizedBuffer) String() string {
 	return b.buf.String()
 }
 
+// Purpose: Validate the behavior of the real executable rather than only in-memory handler tests.
+// Setup: Launch `go run .` as a subprocess, wait for /health to report ready, and connect three websocket clients with deterministic spawn coordinates.
+// Inputs: Each client sends one input message with down=true.
+// Oracle: All three clients eventually receive the same authoritative world_tick snapshot at the same tick with the expected post-move tiles.
 func TestWorldServerBlackBox_ThreeClientsFixedSpawn_MoveDown_SameSnapshot(t *testing.T) {
 	port := reserveTCPPort(t)
 	serverURL := fmt.Sprintf("http://127.0.0.1:%d", port)
@@ -79,7 +88,7 @@ func TestWorldServerBlackBox_ThreeClientsFixedSpawn_MoveDown_SameSnapshot(t *tes
 	defer processCancel()
 
 	cmd := exec.CommandContext(processCtx, "go", "run", ".")
-	cmd.Dir = "."
+	cmd.Dir = ".."
 	cmd.Env = append(
 		os.Environ(),
 		"PORT="+strconv.Itoa(port),
@@ -87,6 +96,7 @@ func TestWorldServerBlackBox_ThreeClientsFixedSpawn_MoveDown_SameSnapshot(t *tes
 		"WORLD_HEIGHT=8",
 		"WORLD_TICK_MS=80",
 		"WORLD_MAP_FILE=",
+		"WILD_POKEMON_MAX_ACTIVE=0",
 	)
 
 	logBuffer := &synchronizedBuffer{}
@@ -166,6 +176,7 @@ func TestWorldServerBlackBox_ThreeClientsFixedSpawn_MoveDown_SameSnapshot(t *tes
 	}
 }
 
+// Helper purpose: Reserve an ephemeral localhost TCP port before starting the subprocess.
 func reserveTCPPort(t *testing.T) int {
 	t.Helper()
 
@@ -178,6 +189,7 @@ func reserveTCPPort(t *testing.T) int {
 	return ln.Addr().(*net.TCPAddr).Port
 }
 
+// Helper purpose: Wait for the spawned process to exit and force-kill it if it exceeds the timeout.
 func waitForCommandExit(cmd *exec.Cmd, timeout time.Duration) error {
 	done := make(chan error, 1)
 	go func() { done <- cmd.Wait() }()
@@ -199,6 +211,7 @@ func waitForCommandExit(cmd *exec.Cmd, timeout time.Duration) error {
 	}
 }
 
+// Helper purpose: Poll the public /health endpoint until the server is ready or fail with captured logs.
 func waitForHealthEndpoint(t *testing.T, baseURL string, timeout time.Duration, logs *synchronizedBuffer) {
 	t.Helper()
 
@@ -220,6 +233,7 @@ func waitForHealthEndpoint(t *testing.T, baseURL string, timeout time.Duration, 
 	t.Fatalf("world-server did not become healthy before timeout\nlogs:\n%s", logs.String())
 }
 
+// Helper purpose: Open one real websocket client against the running process using deterministic spawn coordinates.
 func dialWSClient(t *testing.T, host, playerID string, spawn tilePos) *websocket.Conn {
 	t.Helper()
 
@@ -242,6 +256,7 @@ func dialWSClient(t *testing.T, host, playerID string, spawn tilePos) *websocket
 	return conn
 }
 
+// Helper purpose: Wait for the server's player_added acknowledgement and validate deterministic registration.
 func waitForPlayerAdded(
 	t *testing.T,
 	conn *websocket.Conn,
@@ -289,6 +304,7 @@ func waitForPlayerAdded(
 	}
 }
 
+// Helper purpose: Wait until the server broadcasts a world_tick snapshot matching the expected player tiles.
 func waitForTickSnapshotWithTiles(
 	t *testing.T,
 	conn *websocket.Conn,
@@ -336,6 +352,7 @@ func waitForTickSnapshotWithTiles(
 	}
 }
 
+// Helper purpose: Compare one decoded snapshot against the expected player-to-tile mapping.
 func snapshotHasExpectedTiles(snapshot wsSnapshot, expected map[string]tilePos) bool {
 	if len(snapshot.Players) != len(expected) {
 		return false
@@ -359,14 +376,20 @@ func snapshotHasExpectedTiles(snapshot wsSnapshot, expected map[string]tilePos) 
 	return true
 }
 
-func readServerMessage(conn *websocket.Conn, readTimeout time.Duration) (wsServerMessage, error) {
+// Helper purpose: Read and decode one websocket message from the black-box server.
+func readServerMessage(conn *websocket.Conn, readTimeout time.Duration) (msg wsServerMessage, err error) {
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			err = fmt.Errorf("read websocket message panic: %v", recovered)
+		}
+	}()
+
 	_ = conn.SetReadDeadline(time.Now().Add(readTimeout))
 	_, payload, err := conn.ReadMessage()
 	if err != nil {
 		return wsServerMessage{}, err
 	}
 
-	var msg wsServerMessage
 	if err := json.Unmarshal(payload, &msg); err != nil {
 		return wsServerMessage{}, fmt.Errorf("decode websocket message: %w payload=%s", err, strings.TrimSpace(string(payload)))
 	}
@@ -374,6 +397,7 @@ func readServerMessage(conn *websocket.Conn, readTimeout time.Duration) (wsServe
 	return msg, nil
 }
 
+// Helper purpose: Bound per-read deadlines while still respecting the outer test timeout.
 func boundedReadTimeout(remaining time.Duration) time.Duration {
 	if remaining <= 0 {
 		return 1 * time.Millisecond
@@ -384,6 +408,7 @@ func boundedReadTimeout(remaining time.Duration) time.Duration {
 	return remaining
 }
 
+// Helper purpose: Distinguish retryable timeout errors from hard websocket failures.
 func isTimeoutError(err error) bool {
 	var netErr net.Error
 	return errors.As(err, &netErr) && netErr.Timeout()
